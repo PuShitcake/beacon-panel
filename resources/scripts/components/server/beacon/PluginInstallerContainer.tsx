@@ -12,7 +12,7 @@ import Button from '@/components/elements/Button';
 import Spinner from '@/components/elements/Spinner';
 import Modal from '@/components/elements/Modal';
 import { Dialog } from '@/components/elements/dialog';
-import ContentFileInventory, { useContentFileInventory } from '@/components/server/beacon/ContentFileInventory';
+import PluginFileInventory, { useContentFileInventory } from '@/components/server/beacon/ContentFileInventory';
 import { getMinecraftServicesContext } from '@/api/server/beacon/minecraftServices';
 import { consumeVelocirconSetup, isVelocirconSetup, selectSetupVersions } from '@/api/server/beacon/velocityRconSetup';
 import {
@@ -672,7 +672,7 @@ const PluginInstallerContainer = () => {
                         )}
                     </ContentBox>
 
-                    <ContentFileInventory serverId={server.id} directory={'plugins'} {...fileInventory} />
+                    <PluginFileInventory serverId={server.id} {...fileInventory} />
 
                     <ContentBox title={'Browse plugins'} showLoadingOverlay={working}>
                         <p css={tw`text-xs text-neutral-400 mb-3`}>

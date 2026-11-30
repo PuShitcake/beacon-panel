@@ -778,18 +778,26 @@ class NativeCurseForgeInstallationTest extends TestCase
         $this->assertSame([], $controller->versions($request, $this->server(), 'example-mod')->getData(true)['data']);
     }
 
-    public function testForgeFileInventoryIncludesJarFilesFromTheModpack(): void
+    public function testForgeFileInventoryReportsMissingManagedModsWithoutListingOtherFiles(): void
     {
         $this->verifiedNativeRuntime();
         $server = $this->server();
+        foreach (['managed.jar', 'missing.jar'] as $filename) {
+            DB::table('beacon_content_installations')->insert([
+                'server_id' => $server->id, 'project_type' => 'mod', 'destination' => 'mods',
+                'filename' => $filename, 'status' => 'installed', 'is_dependency' => false,
+            ]);
+        }
         $files = \Mockery::mock(DaemonFileRepository::class);
         $files->expects('setServer')->with($server)->andReturnSelf();
         $files->expects('getDirectory')->with('/mods')->andReturn([
             ['name' => 'from-modpack.jar', 'file' => true, 'symlink' => false, 'mode' => '-rw-r--r--'],
+            ['name' => 'uploaded.jar', 'file' => true, 'symlink' => false, 'mode' => '-rw-r--r--'],
+            ['name' => 'managed.jar', 'file' => true, 'symlink' => false, 'mode' => '-rw-r--r--'],
         ]);
 
         $response = app(BeaconModController::class)->fileInventory(new BeaconModRequest(), $server, new \Pterodactyl\Beacon\Content\ContentFileInventory($files));
-        $this->assertSame(['data' => ['unmanaged_files' => ['from-modpack.jar'], 'missing_installation_ids' => []]], $response->getData(true));
+        $this->assertSame(['data' => ['unmanaged_files' => [], 'missing_installation_ids' => [2]]], $response->getData(true));
     }
 
     public function testNewNativeInstallIdentityInvalidatesQueuedModEvenWithIdenticalGameAndLoader(): void

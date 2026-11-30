@@ -50,7 +50,7 @@ class ContentFileInventory
             }
         }
 
-        $unmanaged = array_keys(array_diff_key($jars, $managed));
+        $unmanaged = $destination === 'plugins' ? array_keys(array_diff_key($jars, $managed)) : [];
         natcasesort($unmanaged);
 
         return ['unmanaged_files' => array_values($unmanaged), 'missing_installation_ids' => $missing];

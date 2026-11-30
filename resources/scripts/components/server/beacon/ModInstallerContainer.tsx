@@ -11,7 +11,7 @@ import Button from '@/components/elements/Button';
 import Spinner from '@/components/elements/Spinner';
 import Modal from '@/components/elements/Modal';
 import { Dialog } from '@/components/elements/dialog';
-import ContentFileInventory, { useContentFileInventory } from '@/components/server/beacon/ContentFileInventory';
+import { useContentFileInventory } from '@/components/server/beacon/ContentFileInventory';
 import {
     ModContext,
     ModInstallation,
@@ -78,7 +78,7 @@ const ModInstallerContainer = () => {
     const fileInventory = useContentFileInventory(
         server.uuid,
         'mods',
-        !loading && !!context?.enabled && !operationInProgress
+        !loading && !!context?.enabled && installations.length > 0 && !operationInProgress
     );
 
     const reload = async (token = generation.current) => {
@@ -410,6 +410,9 @@ const ModInstallerContainer = () => {
                     )}
 
                     <ContentBox title={'Installed mods'} showLoadingOverlay={working}>
+                        {fileInventory.unavailable && (
+                            <p css={tw`text-sm text-neutral-300 mb-2`}>Could not read server files.</p>
+                        )}
                         {installations.length === 0 ? (
                             <p css={tw`text-sm text-neutral-300`}>No Beacon-managed mods are installed.</p>
                         ) : (
@@ -483,8 +486,6 @@ const ModInstallerContainer = () => {
                             ))
                         )}
                     </ContentBox>
-
-                    <ContentFileInventory serverId={server.id} directory={'mods'} {...fileInventory} />
 
                     <ContentBox title={'Browse mods'} showLoadingOverlay={working}>
                         <p css={tw`text-xs text-neutral-400 mb-3`}>

@@ -29,19 +29,18 @@ export const useContentFileInventory = (uuid: string, directory: Directory, enab
 
 interface Props {
     serverId: string;
-    directory: Directory;
     inventory?: Inventory;
     unavailable: boolean;
 }
 
-const ContentFileInventory = ({ serverId, directory, inventory, unavailable }: Props) => {
+const PluginFileInventory = ({ serverId, inventory, unavailable }: Props) => {
     if (unavailable) {
         return <p css={tw`text-sm text-neutral-300 px-4`}>Could not read server files.</p>;
     }
     if (!inventory?.unmanaged_files.length) return null;
 
     return (
-        <ContentBox title={directory === 'mods' ? 'Other mod files' : 'Other plugin files'}>
+        <ContentBox title={'Other plugin files'}>
             <ul css={tw`max-h-64 overflow-y-auto text-sm text-neutral-100`}>
                 {inventory.unmanaged_files.map((filename) => (
                     <li key={filename} css={tw`py-2 break-all border-b border-neutral-600 last:border-0`}>
@@ -51,7 +50,7 @@ const ContentFileInventory = ({ serverId, directory, inventory, unavailable }: P
             </ul>
             <Can action={'file.read'}>
                 <Link
-                    to={`/server/${serverId}/files#/${directory}`}
+                    to={`/server/${serverId}/files#/plugins`}
                     css={tw`inline-block mt-3 text-sm text-blue-300 hover:underline`}
                 >
                     Open in Files
@@ -61,4 +60,4 @@ const ContentFileInventory = ({ serverId, directory, inventory, unavailable }: P
     );
 };
 
-export default ContentFileInventory;
+export default PluginFileInventory;
