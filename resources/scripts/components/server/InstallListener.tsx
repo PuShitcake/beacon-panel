@@ -10,6 +10,7 @@ const InstallListener = () => {
     const getServer = ServerContext.useStoreActions((actions) => actions.server.getServer);
     const setServerFromState = ServerContext.useStoreActions((actions) => actions.server.setServerFromState);
     const status = ServerContext.useStoreState((state) => state.server.data!.status);
+    const changingSoftware = ServerContext.useStoreState((state) => state.server.data!.beaconSoftwareChange);
 
     // Wings' completion event can precede queued Java verification. Keep observing the Panel
     // state until it is ready instead of leaving the installation screen stuck until refresh.
@@ -30,7 +31,11 @@ const InstallListener = () => {
 
     useWebsocketEvent(SocketEvent.BACKUP_RESTORE_COMPLETED, () => {
         mutate(getDirectorySwrKey(uuid, '/'), undefined);
-        setServerFromState((s) => ({ ...s, status: null }));
+        if (changingSoftware) {
+            getServer(uuid).catch(() => undefined);
+        } else {
+            setServerFromState((s) => ({ ...s, status: null }));
+        }
     });
 
     // Listen for the installation completion event and then fire off a request to fetch the updated

@@ -8,6 +8,7 @@ use Illuminate\Http\Response;
 use Pterodactyl\Models\Server;
 use Illuminate\Http\JsonResponse;
 use Pterodactyl\Http\Controllers\Controller;
+use Pterodactyl\Beacon\Minecraft\ServerSoftwareChange;
 use Pterodactyl\Exceptions\Http\HttpForbiddenException;
 use Pterodactyl\Repositories\Eloquent\ServerRepository;
 use Pterodactyl\Events\Server\Installed as ServerInstalled;
@@ -60,7 +61,8 @@ class ServerInstallController extends Controller
             throw new HttpForbiddenException('Requesting node does not have permission to access this server.');
         }
 
-        if ($nativeCurseForge->installed($server, $request->boolean('successful'), $request->boolean('reinstall'))) {
+        if (app(ServerSoftwareChange::class)->installed($server, $request->boolean('successful'), $request->boolean('reinstall'))
+            || $nativeCurseForge->installed($server, $request->boolean('successful'), $request->boolean('reinstall'))) {
             return new JsonResponse([], Response::HTTP_NO_CONTENT);
         }
 

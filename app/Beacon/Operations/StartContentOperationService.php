@@ -8,6 +8,7 @@ use Pterodactyl\Models\Server;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\QueryException;
 use Pterodactyl\Models\BeaconOperation;
+use Pterodactyl\Beacon\Minecraft\ServerSoftwareChange;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class StartContentOperationService
@@ -32,6 +33,7 @@ class StartContentOperationService
 
         try {
             return DB::transaction(function () use ($user, $server, $type, $correlationId, $idempotencyKey, $payload, $requestHash, $actorKey) {
+                $current = Server::query()->whereKey($server->id)->lockForUpdate()->firstOrFail(['id', 'status']);
                 $existing = BeaconOperation::query()
                     ->where('actor_key', $actorKey)
                     ->where('idempotency_key', $idempotencyKey)
@@ -40,6 +42,13 @@ class StartContentOperationService
 
                 if ($existing instanceof BeaconOperation) {
                     return [$this->validateReplay($existing, $requestHash), false];
+                }
+                if ($type !== ServerSoftwareChange::TYPE
+                    && in_array($current->status, [Server::STATUS_INSTALLING, Server::STATUS_RESTORING_BACKUP], true)
+                    && BeaconOperation::query()->where('server_id', $current->id)->where('type', ServerSoftwareChange::TYPE)
+                        ->whereIn('status', [BeaconOperation::STATUS_PENDING, BeaconOperation::STATUS_RUNNING])
+                        ->lockForUpdate()->first(['id'])) {
+                    throw new ConflictHttpException('Wait for the active software change before modifying this server.');
                 }
 
                 $operation = BeaconOperation::query()->create([

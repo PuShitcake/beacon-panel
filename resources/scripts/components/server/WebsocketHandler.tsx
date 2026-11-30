@@ -14,6 +14,7 @@ export default () => {
     const [error, setError] = useState<'connecting' | string>('');
     const { connected, instance } = ServerContext.useStoreState((state) => state.socket);
     const uuid = ServerContext.useStoreState((state) => state.server.data?.uuid);
+    const changingSoftware = ServerContext.useStoreState((state) => state.server.data?.beaconSoftwareChange);
     const setServerStatus = ServerContext.useStoreActions((actions) => actions.status.setServerStatus);
     const { setInstance, setConnectionState } = ServerContext.useStoreActions((actions) => actions.socket);
 
@@ -98,6 +99,12 @@ export default () => {
     }, [instance]);
 
     useEffect(() => {
+        if (changingSoftware) {
+            setInstance(null);
+            setConnectionState(false);
+            setError('');
+            return;
+        }
         // If there is already an instance or there is no server, just exit out of this process
         // since we don't need to make a new connection.
         if (instance || !uuid) {
@@ -105,7 +112,7 @@ export default () => {
         }
 
         connect(uuid);
-    }, [uuid]);
+    }, [uuid, changingSoftware]);
 
     return error ? (
         <CSSTransition timeout={150} in appear classNames={'fade'}>

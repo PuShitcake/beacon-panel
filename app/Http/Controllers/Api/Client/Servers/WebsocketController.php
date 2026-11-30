@@ -8,10 +8,12 @@ use Pterodactyl\Models\Server;
 use Illuminate\Http\JsonResponse;
 use Pterodactyl\Models\Permission;
 use Pterodactyl\Services\Nodes\NodeJWTService;
+use Pterodactyl\Beacon\Minecraft\ServerSoftwareChange;
 use Pterodactyl\Exceptions\Http\HttpForbiddenException;
 use Pterodactyl\Http\Requests\Api\Client\ClientApiRequest;
 use Pterodactyl\Services\Servers\GetUserPermissionsService;
 use Pterodactyl\Http\Controllers\Api\Client\ClientApiController;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class WebsocketController extends ClientApiController
 {
@@ -36,6 +38,9 @@ class WebsocketController extends ClientApiController
         $user = $request->user();
         if ($user->cannot(Permission::ACTION_WEBSOCKET_CONNECT, $server)) {
             throw new HttpForbiddenException('You do not have permission to connect to this server\'s websocket.');
+        }
+        if ($server->status !== null && app(ServerSoftwareChange::class)->inProgress($server)) {
+            throw new ConflictHttpException('The console is unavailable while server software is changing.');
         }
 
         $permissions = $this->permissionsService->handle($server, $user);

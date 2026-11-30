@@ -31,6 +31,8 @@ class AuthenticateServerAccess
         'api:beacon.plugins.context',
         'api:beacon.plugins.history',
         'api:beacon.plugins.operation',
+        'api:beacon.software-change.context',
+        'api:beacon.software-change.operation',
         'api:beacon.minecraft-services.context',
         'api:beacon.minecraft-services.history',
         'api:beacon.minecraft-services.operation',
@@ -88,8 +90,8 @@ class AuthenticateServerAccess
 
     private function canReadBeaconTransition(Request $request, Server $server): bool
     {
-        return $request->isMethod('GET')
-            && $request->routeIs($this->beaconTransitionReadRoutes)
+        return (($request->isMethod('GET') && $request->routeIs($this->beaconTransitionReadRoutes))
+                || ($request->isMethod('POST') && $request->routeIs('api:beacon.software-change.store')))
             && is_null($server->transfer)
             && in_array($server->status, [
                 Server::STATUS_INSTALLING,

@@ -36,6 +36,7 @@ export interface Server {
     name: string;
     node: string;
     isNodeUnderMaintenance: boolean;
+    beaconSoftwareChange?: boolean;
     status: ServerStatus;
     sftpDetails: {
         ip: string;
@@ -75,6 +76,7 @@ export interface Server {
 
 export const rawDataToServerObject = ({ attributes: data }: FractalResponseData): Server => ({
     isOwner: data.server_owner,
+    beaconSoftwareChange: data.beacon_software_change === true,
     id: data.identifier,
     identifier: data.server_identifier,
     internalId: data.internal_id,

@@ -72,6 +72,14 @@ Route::group([
 
     Route::get('/beacon/configuration', [Client\Servers\BeaconConfigurationController::class, 'show']);
     Route::put('/beacon/configuration', [Client\Servers\BeaconConfigurationController::class, 'update']);
+    Route::prefix('/beacon/software-change')->group(function () {
+        Route::get('/context', [Client\Servers\BeaconSoftwareChangeController::class, 'context'])
+            ->middleware('throttle:api.beacon.content')->name('api:beacon.software-change.context');
+        Route::get('/operations/{operationUuid}', [Client\Servers\BeaconSoftwareChangeController::class, 'operation'])
+            ->middleware('throttle:api.beacon.poll')->name('api:beacon.software-change.operation');
+        Route::post('/', [Client\Servers\BeaconSoftwareChangeController::class, 'store'])
+            ->middleware(['throttle:api.beacon.content', RequireBeaconRequestMetadata::class])->name('api:beacon.software-change.store');
+    });
 
     // Read-only compatibility for already-dispatched legacy content jobs. No old installer mutations.
     Route::get('/beacon/content/operations/{operationUuid}', [Client\Servers\BeaconContentController::class, 'operation'])

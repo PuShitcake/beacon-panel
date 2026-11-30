@@ -31,6 +31,9 @@ export default () => {
     const id = ServerContext.useStoreState((state) => state.server.data?.id);
     const uuid = ServerContext.useStoreState((state) => state.server.data?.uuid);
     const inConflictState = ServerContext.useStoreState((state) => state.server.inConflictState);
+    const canObserveSoftwareChange = ServerContext.useStoreState(
+        ({ server: { data } }) => !!data?.beaconSoftwareChange && !data.isNodeUnderMaintenance && !data.isTransferring
+    );
     const serverId = ServerContext.useStoreState((state) => state.server.data?.internalId);
     const isOwner = ServerContext.useStoreState((state) => state.server.data?.isOwner);
     const beaconCapabilities = ServerContext.useStoreState((state) => state.server.data?.beaconCapabilities);
@@ -110,7 +113,13 @@ export default () => {
                     <InstallListener />
                     <TransferListener />
                     <WebsocketHandler />
-                    {inConflictState && (!rootAdmin || (rootAdmin && !location.pathname.endsWith(`/server/${id}`))) ? (
+                    {inConflictState &&
+                    !(
+                        canObserveSoftwareChange &&
+                        (rootAdmin || isOwner) &&
+                        location.pathname === to('/settings', true)
+                    ) &&
+                    (!rootAdmin || !location.pathname.endsWith(`/server/${id}`)) ? (
                         <ConflictStateRenderer />
                     ) : (
                         <ErrorBoundary>

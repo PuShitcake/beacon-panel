@@ -11,7 +11,9 @@ use Pterodactyl\Models\Permission;
 use Illuminate\Container\Container;
 use Pterodactyl\Models\EggVariable;
 use League\Fractal\Resource\Collection;
+use Pterodactyl\Models\BeaconOperation;
 use League\Fractal\Resource\NullResource;
+use Pterodactyl\Beacon\Minecraft\ServerSoftwareChange;
 use Pterodactyl\Services\Servers\StartupCommandService;
 use Pterodactyl\Beacon\Minecraft\ServerSoftwareCapabilityService;
 
@@ -37,6 +39,12 @@ class ServerTransformer extends BaseClientTransformer
         $capabilities = Container::getInstance()->make(ServerSoftwareCapabilityService::class)->resolve($server);
 
         $user = $this->request->user();
+        $softwareChange = null;
+        if (($user->root_admin || $user->id === $server->owner_id)
+            && in_array($server->status, [Server::STATUS_INSTALLING, Server::STATUS_RESTORING_BACKUP], true)) {
+            $softwareChange = BeaconOperation::query()->where('server_id', $server->id)->where('type', ServerSoftwareChange::TYPE)
+                ->latest('id')->first(['status', 'error_code']);
+        }
 
         return [
             'server_owner' => $user->id === $server->owner_id,
@@ -85,6 +93,8 @@ class ServerTransformer extends BaseClientTransformer
                 'backups' => $server->backup_limit,
             ],
             'status' => $server->status,
+            'beacon_software_change' => in_array($softwareChange?->status, ['pending', 'running'], true)
+                || $softwareChange?->error_code === 'manual_recovery',
             // This field is deprecated, please use "status".
             'is_suspended' => $server->isSuspended(),
             // This field is deprecated, please use "status".
