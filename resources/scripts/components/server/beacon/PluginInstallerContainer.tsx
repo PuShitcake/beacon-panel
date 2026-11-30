@@ -12,6 +12,7 @@ import Button from '@/components/elements/Button';
 import Spinner from '@/components/elements/Spinner';
 import Modal from '@/components/elements/Modal';
 import { Dialog } from '@/components/elements/dialog';
+import ContentFileInventory, { useContentFileInventory } from '@/components/server/beacon/ContentFileInventory';
 import { getMinecraftServicesContext } from '@/api/server/beacon/minecraftServices';
 import { consumeVelocirconSetup, isVelocirconSetup, selectSetupVersions } from '@/api/server/beacon/velocityRconSetup';
 import {
@@ -89,7 +90,13 @@ const PluginInstallerContainer = () => {
     const [loading, setLoading] = useState(true);
     const [working, setWorking] = useState(false);
     const [refreshRequired, setRefreshRequired] = useState(false);
-    const mutationBlocked = working || refreshRequired || !!(active && ['pending', 'running'].includes(active.status));
+    const operationInProgress = active?.status === 'pending' || active?.status === 'running';
+    const mutationBlocked = working || refreshRequired || operationInProgress;
+    const fileInventory = useContentFileInventory(
+        server.uuid,
+        'plugins',
+        !loading && !!context?.enabled && !operationInProgress
+    );
 
     const reload = async (token = generation.current) => {
         const nextContext = await getPluginContext(server.uuid, provider);
@@ -623,6 +630,9 @@ const PluginInstallerContainer = () => {
                                                     compatible version.
                                                 </p>
                                             )}
+                                            {fileInventory.inventory?.missing_installation_ids.includes(item.id) && (
+                                                <p css={tw`text-xs text-yellow-300 mt-1`}>File missing</p>
+                                            )}
                                         </div>
                                     </div>
                                     <div css={tw`flex gap-2`}>
@@ -661,6 +671,8 @@ const PluginInstallerContainer = () => {
                             ))
                         )}
                     </ContentBox>
+
+                    <ContentFileInventory serverId={server.id} directory={'plugins'} {...fileInventory} />
 
                     <ContentBox title={'Browse plugins'} showLoadingOverlay={working}>
                         <p css={tw`text-xs text-neutral-400 mb-3`}>

@@ -11,6 +11,7 @@ use Pterodactyl\Models\BeaconOperation;
 use Pterodactyl\Beacon\Content\DependencyPlanner;
 use Pterodactyl\Models\BeaconContentInstallation;
 use Pterodactyl\Jobs\Beacon\ProcessModOperationJob;
+use Pterodactyl\Beacon\Content\ContentFileInventory;
 use Pterodactyl\Beacon\Content\ContentRuntimeResolver;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Pterodactyl\Beacon\Content\Providers\ModProviderRegistry;
@@ -100,6 +101,13 @@ class BeaconModController extends ClientApiController
             $request->integer('offset'),
             $request->filled('category') ? $request->string('category')->toString() : null,
         ))]);
+    }
+
+    public function fileInventory(BeaconModRequest $request, Server $server, ContentFileInventory $inventory): JsonResponse
+    {
+        $this->modRuntime($server);
+
+        return new JsonResponse(['data' => $inventory->handle($server, 'mods')]);
     }
 
     public function versions(BeaconModRequest $request, Server $server, string $projectId): JsonResponse

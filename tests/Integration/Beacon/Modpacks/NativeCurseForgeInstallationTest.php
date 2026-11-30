@@ -778,6 +778,20 @@ class NativeCurseForgeInstallationTest extends TestCase
         $this->assertSame([], $controller->versions($request, $this->server(), 'example-mod')->getData(true)['data']);
     }
 
+    public function testForgeFileInventoryIncludesJarFilesFromTheModpack(): void
+    {
+        $this->verifiedNativeRuntime();
+        $server = $this->server();
+        $files = \Mockery::mock(DaemonFileRepository::class);
+        $files->expects('setServer')->with($server)->andReturnSelf();
+        $files->expects('getDirectory')->with('/mods')->andReturn([
+            ['name' => 'from-modpack.jar', 'file' => true, 'symlink' => false, 'mode' => '-rw-r--r--'],
+        ]);
+
+        $response = app(BeaconModController::class)->fileInventory(new BeaconModRequest(), $server, new \Pterodactyl\Beacon\Content\ContentFileInventory($files));
+        $this->assertSame(['data' => ['unmanaged_files' => ['from-modpack.jar'], 'missing_installation_ids' => []]], $response->getData(true));
+    }
+
     public function testNewNativeInstallIdentityInvalidatesQueuedModEvenWithIdenticalGameAndLoader(): void
     {
         $this->verifiedNativeRuntime();

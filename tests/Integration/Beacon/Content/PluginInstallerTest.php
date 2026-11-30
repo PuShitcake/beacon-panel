@@ -16,6 +16,7 @@ use Illuminate\Database\Schema\Blueprint;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Pterodactyl\Models\BeaconContentInstallation;
 use Pterodactyl\Beacon\Content\PluginPowerService;
+use Pterodactyl\Beacon\Content\ContentFileInventory;
 use Pterodactyl\Beacon\Content\PluginRuntimeResolver;
 use Pterodactyl\Jobs\Beacon\ProcessPluginOperationJob;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
@@ -584,6 +585,65 @@ class PluginInstallerTest extends TestCase
         $this->assertFalse($request->authorize());
         $request->setUserResolver(fn () => (new User())->forceFill(['id' => 999, 'root_admin' => true]));
         $this->assertTrue($request->authorize());
+    }
+
+    public function testPluginFileInventoryShowsOnlyUnmanagedJarNamesAndMissingManagedFiles(): void
+    {
+        foreach ([
+            [1, 'plugins', 'managed.jar', false, 'installed'],
+            [1, 'plugins', 'dependency.jar', true, 'installed'],
+            [1, 'plugins', 'missing.jar', false, 'installed'],
+            [1, 'plugins', 'disabled.jar', false, 'disabled'],
+            [1, 'mods', 'manual2.jar', false, 'installed'],
+            [2, 'plugins', 'Manual10.JAR', false, 'installed'],
+        ] as [$serverId, $directory, $filename, $dependency, $status]) {
+            DB::table('beacon_content_installations')->insert([
+                'server_id' => $serverId, 'destination' => $directory, 'filename' => $filename,
+                'is_dependency' => $dependency, 'status' => $status,
+            ]);
+        }
+
+        $server = $this->server();
+        $files = \Mockery::mock(DaemonFileRepository::class);
+        $files->expects('setServer')->with($server)->andReturnSelf();
+        $jar = ['file' => true, 'symlink' => false, 'mode' => '-rw-r--r--', 'private_metadata' => 'ignore'];
+        $files->expects('getDirectory')->with('/plugins')->andReturn([
+            ['name' => 'Manual10.JAR'] + $jar,
+            ['name' => 'manual2.jar'] + $jar,
+            ['name' => 'managed.jar'] + $jar,
+            ['name' => 'dependency.jar'] + $jar,
+            ['name' => 'missing.jar', 'symlink' => true] + $jar,
+            ['name' => 'folder.jar', 'file' => false] + $jar,
+            ['name' => 'pipe.jar', 'mode' => 'prw-r--r--'] + $jar,
+            ['name' => 'disabled.jar.disabled'] + $jar,
+            ['name' => '../escape.jar'] + $jar,
+            ['name' => 'folder\\escape.jar'] + $jar,
+        ]);
+
+        $response = app(BeaconPluginController::class)->fileInventory($this->request('GET'), $server, new ContentFileInventory($files));
+        $this->assertSame(['data' => [
+            'unmanaged_files' => ['manual2.jar', 'Manual10.JAR'],
+            'missing_installation_ids' => [3],
+        ]], $response->getData(true));
+    }
+
+    public function testPluginFileInventoryDistinguishesMissingFolderFromWingsFailure(): void
+    {
+        $server = $this->server();
+        $files = \Mockery::mock(DaemonFileRepository::class);
+        $files->expects('setServer')->with($server)->twice()->andReturnSelf();
+        $missing = new \Pterodactyl\Exceptions\Http\Connection\DaemonConnectionException(
+            new \GuzzleHttp\Exception\RequestException('Private Wings details', new \GuzzleHttp\Psr7\Request('GET', '/'), new \GuzzleHttp\Psr7\Response(404))
+        );
+        $files->expects('getDirectory')->with('/plugins')->twice()->andThrow($missing);
+        $files->expects('getDirectory')->with('/')->andReturn([]);
+        $files->expects('getDirectory')->with('/')->andThrow($missing);
+        $inventory = new ContentFileInventory($files);
+
+        $this->assertSame(['unmanaged_files' => [], 'missing_installation_ids' => []], $inventory->handle($server, 'plugins'));
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException::class);
+        $this->expectExceptionMessage('Could not read server files.');
+        $inventory->handle($server, 'plugins');
     }
 
     private function version(): array

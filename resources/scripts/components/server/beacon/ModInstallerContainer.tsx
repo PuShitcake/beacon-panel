@@ -11,6 +11,7 @@ import Button from '@/components/elements/Button';
 import Spinner from '@/components/elements/Spinner';
 import Modal from '@/components/elements/Modal';
 import { Dialog } from '@/components/elements/dialog';
+import ContentFileInventory, { useContentFileInventory } from '@/components/server/beacon/ContentFileInventory';
 import {
     ModContext,
     ModInstallation,
@@ -73,6 +74,12 @@ const ModInstallerContainer = () => {
     const [active, setActive] = useState<ModOperation | null>(null);
     const [loading, setLoading] = useState(true);
     const [working, setWorking] = useState(false);
+    const operationInProgress = active?.status === 'pending' || active?.status === 'running';
+    const fileInventory = useContentFileInventory(
+        server.uuid,
+        'mods',
+        !loading && !!context?.enabled && !operationInProgress
+    );
 
     const reload = async (token = generation.current) => {
         const nextContext = await getModContext(server.uuid, provider);
@@ -387,7 +394,7 @@ const ModInstallerContainer = () => {
                 </ContentBox>
             ) : (
                 <div css={tw`space-y-6`}>
-                    {active && ['pending', 'running'].includes(active.status) && (
+                    {active && operationInProgress && (
                         <ContentBox title={'Mod operation in progress'}>
                             <div css={tw`flex items-center justify-between text-sm text-neutral-200 mb-2`}>
                                 <span>{active.progress?.message || 'Waiting for the worker.'}</span>
@@ -435,6 +442,9 @@ const ModInstallerContainer = () => {
                                                     compatible version.
                                                 </p>
                                             )}
+                                            {fileInventory.inventory?.missing_installation_ids.includes(item.id) && (
+                                                <p css={tw`text-xs text-yellow-300 mt-1`}>File missing</p>
+                                            )}
                                         </div>
                                     </div>
                                     <div css={tw`flex gap-2`}>
@@ -473,6 +483,8 @@ const ModInstallerContainer = () => {
                             ))
                         )}
                     </ContentBox>
+
+                    <ContentFileInventory serverId={server.id} directory={'mods'} {...fileInventory} />
 
                     <ContentBox title={'Browse mods'} showLoadingOverlay={working}>
                         <p css={tw`text-xs text-neutral-400 mb-3`}>

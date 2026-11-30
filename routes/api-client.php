@@ -96,6 +96,7 @@ Route::group([
             Route::get('/context', [Client\Servers\BeaconPluginController::class, 'context'])
                 ->name('api:beacon.plugins.context');
             Route::get('/installations', [Client\Servers\BeaconPluginController::class, 'index']);
+            Route::get('/file-inventory', [Client\Servers\BeaconPluginController::class, 'fileInventory']);
             Route::get('/search', [Client\Servers\BeaconPluginController::class, 'search']);
             Route::get('/projects/{projectId}/versions', [Client\Servers\BeaconPluginController::class, 'versions']);
             Route::get('/plan', [Client\Servers\BeaconPluginController::class, 'plan']);
@@ -135,6 +136,7 @@ Route::group([
             Route::get('/context', [Client\Servers\BeaconModController::class, 'context'])
                 ->name('api:beacon.mods.context');
             Route::get('/installations', [Client\Servers\BeaconModController::class, 'index']);
+            Route::get('/file-inventory', [Client\Servers\BeaconModController::class, 'fileInventory']);
             Route::get('/search', [Client\Servers\BeaconModController::class, 'search']);
             Route::get('/projects/{projectId}/versions', [Client\Servers\BeaconModController::class, 'versions']);
             Route::get('/plan', [Client\Servers\BeaconModController::class, 'plan']);

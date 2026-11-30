@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Pterodactyl\Models\BeaconOperation;
 use Pterodactyl\Beacon\Content\DependencyPlanner;
 use Pterodactyl\Models\BeaconContentInstallation;
+use Pterodactyl\Beacon\Content\ContentFileInventory;
 use Pterodactyl\Beacon\Content\PluginRuntimeResolver;
 use Pterodactyl\Jobs\Beacon\ProcessPluginOperationJob;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -113,6 +114,13 @@ class BeaconPluginController extends ClientApiController
             $request->integer('offset'),
             $request->filled('category') ? $request->string('category')->toString() : null,
         ))]);
+    }
+
+    public function fileInventory(BeaconPluginRequest $request, Server $server, ContentFileInventory $inventory): JsonResponse
+    {
+        $this->pluginRuntime($server);
+
+        return new JsonResponse(['data' => $inventory->handle($server, 'plugins')]);
     }
 
     public function versions(BeaconPluginRequest $request, Server $server, string $projectId): JsonResponse
