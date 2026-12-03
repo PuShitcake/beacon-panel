@@ -3,11 +3,16 @@
 namespace Pterodactyl\Tests\Integration\Beacon\Minecraft;
 
 use Pterodactyl\Models\Egg;
+use GuzzleHttp\Psr7\Request;
 use Pterodactyl\Models\Nest;
+use GuzzleHttp\Psr7\Response;
 use Pterodactyl\Models\Server;
 use Pterodactyl\Tests\TestCase;
+use GuzzleHttp\Exception\RequestException;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
 use Pterodactyl\Beacon\Minecraft\MinecraftServiceConfiguration;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Pterodactyl\Exceptions\Http\Connection\DaemonConnectionException;
 
 class MinecraftServiceConfigurationTest extends TestCase
 {
@@ -72,5 +77,37 @@ class MinecraftServiceConfigurationTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         (new MinecraftServiceConfiguration($repository))->apply($server, ['server-port' => 25566]);
+    }
+
+    public function testMissingPropertiesReportedAsWings500ShowsFirstStartInstructions(): void
+    {
+        $server = $this->javaServer();
+        $repository = \Mockery::mock(DaemonFileRepository::class);
+        $repository->expects('setServer')->with($server)->andReturnSelf();
+        $repository->expects('getContent')->with('/server.properties', 262144)->andThrow($this->wingsFileError());
+        $repository->expects('getDirectory')->with('/')->andReturn([['name' => 'server.jar']]);
+        $repository->shouldNotReceive('putContent');
+
+        $this->expectException(ConflictHttpException::class);
+        $this->expectExceptionMessage('Start the server once from Console to generate server.properties');
+        (new MinecraftServiceConfiguration($repository))->inspect($server);
+    }
+
+    public function testExistingPropertiesFileDoesNotMaskWings500(): void
+    {
+        $server = $this->javaServer();
+        $repository = \Mockery::mock(DaemonFileRepository::class);
+        $repository->expects('setServer')->with($server)->andReturnSelf();
+        $error = $this->wingsFileError();
+        $repository->expects('getContent')->with('/server.properties', 262144)->andThrow($error);
+        $repository->expects('getDirectory')->with('/')->andReturn([['name' => 'server.properties']]);
+
+        $this->expectExceptionObject($error);
+        (new MinecraftServiceConfiguration($repository))->inspect($server);
+    }
+
+    private function wingsFileError(): DaemonConnectionException
+    {
+        return new DaemonConnectionException(new RequestException('Wings file read failed.', new Request('GET', '/files/contents'), new Response(500)));
     }
 }

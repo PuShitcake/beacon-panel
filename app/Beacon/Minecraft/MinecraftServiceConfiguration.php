@@ -5,6 +5,7 @@ namespace Pterodactyl\Beacon\Minecraft;
 use Pterodactyl\Models\Server;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Pterodactyl\Exceptions\Http\Connection\DaemonConnectionException;
 
 class MinecraftServiceConfiguration
 {
@@ -131,7 +132,18 @@ class MinecraftServiceConfiguration
     private function read(Server $server): string
     {
         $limit = (int) config('beacon.minecraft_configuration.max_file_bytes', 262144);
-        $content = $this->files->setServer($server)->getContent('/server.properties', $limit);
+        $files = $this->files->setServer($server);
+        try {
+            $content = $files->getContent('/server.properties', $limit);
+        } catch (DaemonConnectionException $exception) {
+            // Wings can return 500 for a missing file. Confirm it is absent before showing setup instructions.
+            if (in_array($exception->getStatusCode(), [404, 500], true)
+                && !in_array('server.properties', array_column($files->getDirectory('/'), 'name'), true)) {
+                throw new ConflictHttpException('Start the server once from Console to generate server.properties, then reopen Settings to manage RCON and Query.');
+            }
+
+            throw $exception;
+        }
         if (strlen($content) > $limit) {
             throw new ConflictHttpException('server.properties exceeds the managed configuration size limit.');
         }

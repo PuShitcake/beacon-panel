@@ -40,11 +40,8 @@ class BeaconMinecraftServiceController extends ClientApiController
             try {
                 $properties = $this->configuration->inspect($server);
             } catch (ConflictHttpException $exception) {
-                if ($driver !== 'velocircon') {
-                    throw $exception;
-                }
                 $unavailable = $exception->getMessage();
-                if ($settings?->rcon_enabled) {
+                if ($driver === 'velocircon' && $settings?->rcon_enabled) {
                     try {
                         $properties = $this->configuration->inspect($server, false);
                     } catch (ConflictHttpException) {
@@ -53,6 +50,7 @@ class BeaconMinecraftServiceController extends ClientApiController
                 }
             }
         }
+        $queryUnavailable = $driver === 'velocircon' ? 'Velocity Query management is not enabled in Beacon. Use velocity.toml for Query settings.' : $unavailable;
         $active = BeaconOperation::query()
             ->where('server_id', $server->id)
             ->where('type', 'like', 'minecraft-service.%')
@@ -69,7 +67,7 @@ class BeaconMinecraftServiceController extends ClientApiController
             'configuration_driver' => $driver,
             'required_plugin' => $driver === 'velocircon' ? ['name' => 'Velocircon', 'version' => VelocityRconConfiguration::VERSION, 'provider' => 'modrinth', 'project_id' => VelocityRconConfiguration::PROJECT] : null,
             'rcon' => $this->serviceData($server, $settings, $properties, 'rcon', $unavailable) + ['available' => $unavailable === null, 'unavailable_reason' => $unavailable],
-            'query' => $this->serviceData($server, $settings, $properties, 'query') + ['available' => $driver === 'java', 'unavailable_reason' => $driver === 'velocircon' ? 'Velocity Query management is not enabled in Beacon. Use velocity.toml for Query settings.' : $unavailable],
+            'query' => $this->serviceData($server, $settings, $properties, 'query', $queryUnavailable) + ['available' => $queryUnavailable === null, 'unavailable_reason' => $queryUnavailable],
             'active_operation' => $active ? $this->operationData($active) : null,
         ]]);
     }

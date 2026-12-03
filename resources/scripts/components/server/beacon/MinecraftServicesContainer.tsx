@@ -214,9 +214,10 @@ const MinecraftServicesContainer = () => {
                             </div>
                         )}
 
-                        {context.query.unavailable_reason && (
-                            <p css={tw`mt-4 text-xs text-neutral-300`}>{context.query.unavailable_reason}</p>
-                        )}
+                        {context.query.unavailable_reason &&
+                            context.query.unavailable_reason !== context.rcon.unavailable_reason && (
+                                <p css={tw`mt-4 text-xs text-neutral-300`}>{context.query.unavailable_reason}</p>
+                            )}
 
                         {busy && (
                             <div css={tw`mt-5`}>
