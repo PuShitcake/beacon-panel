@@ -12,6 +12,9 @@ import http from '@/api/http';
 import SpinnerOverlay from '@/components/elements/SpinnerOverlay';
 import Tooltip from '@/components/elements/tooltip/Tooltip';
 import Avatar from '@/components/Avatar';
+import ObsidianNavigation from '@/components/ObsidianNavigation';
+import { Dialog } from '@/components/elements/dialog';
+import { Button } from '@/components/elements/button/index';
 
 const RightNavigation = styled.div`
     & > a,
@@ -32,21 +35,58 @@ const RightNavigation = styled.div`
     }
 `;
 
-export default () => {
+interface Props {
+    obsidian: boolean;
+    navigation?: React.ReactNode;
+    sectionTitle?: string;
+}
+
+export default ({ obsidian, navigation, sectionTitle }: Props) => {
     const name = useStoreState((state: ApplicationStore) => state.settings.data!.name);
     const rootAdmin = useStoreState((state: ApplicationStore) => state.user.data!.rootAdmin);
+    const [logoutOpen, setLogoutOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-    const onTriggerLogout = () => {
+    const confirmLogout = () => {
+        if (isLoggingOut) return;
         setIsLoggingOut(true);
-        http.post('/auth/logout').finally(() => {
-            // @ts-expect-error this is valid
-            window.location = '/';
-        });
+        http.post('/auth/logout').finally(() => window.location.assign('/'));
     };
+
+    const logoutConfirmation = (
+        <Dialog
+            open={logoutOpen && !isLoggingOut}
+            title={'Sign out?'}
+            description={'You will need to sign in again to access the panel.'}
+            hideCloseIcon
+            onClose={() => setLogoutOpen(false)}
+        >
+            <div className={'mt-5 flex justify-end gap-3'}>
+                <Button.Text onClick={() => setLogoutOpen(false)}>Cancel</Button.Text>
+                <Button.Danger onClick={confirmLogout}>Sign Out</Button.Danger>
+            </div>
+        </Dialog>
+    );
+
+    if (obsidian) {
+        return (
+            <>
+                {logoutConfirmation}
+                <SpinnerOverlay fixed visible={isLoggingOut} />
+                <ObsidianNavigation
+                    name={name}
+                    rootAdmin={rootAdmin}
+                    navigation={navigation}
+                    sectionTitle={sectionTitle}
+                    onLogoutRequest={() => setLogoutOpen(true)}
+                />
+            </>
+        );
+    }
 
     return (
         <div className={'w-full bg-neutral-900 shadow-md overflow-x-auto'}>
+            {logoutConfirmation}
             <SpinnerOverlay visible={isLoggingOut} />
             <div className={'mx-auto w-full flex items-center h-[3.5rem] max-w-[1200px]'}>
                 <div id={'logo'} className={'flex-1'}>
@@ -81,7 +121,7 @@ export default () => {
                         </NavLink>
                     </Tooltip>
                     <Tooltip placement={'bottom'} content={'Sign Out'}>
-                        <button onClick={onTriggerLogout}>
+                        <button type={'button'} aria-label={'Sign Out'} onClick={() => setLogoutOpen(true)}>
                             <FontAwesomeIcon icon={faSignOutAlt} />
                         </button>
                     </Tooltip>

@@ -15,6 +15,15 @@ export const DropdownButtonRow = styled.button<{ danger?: boolean }>`
     &:hover {
         ${(props) => (props.danger ? tw`text-red-700 bg-red-100` : tw`text-neutral-700 bg-neutral-100`)};
     }
+
+    [data-panel-theme='obsidian'] & {
+        color: var(--obsidian-muted);
+
+        &:hover {
+            background: var(--obsidian-raised);
+            color: ${(props) => (props.danger ? '#fca5a5' : 'var(--obsidian-text)')};
+        }
+    }
 `;
 
 interface State {
@@ -94,6 +103,7 @@ class DropdownMenu extends React.PureComponent<Props, State> {
                             this.setState({ visible: false });
                         }}
                         style={{ width: '12rem' }}
+                        className={'panel-dropdown'}
                         css={tw`absolute bg-white p-2 rounded border border-neutral-700 shadow-lg text-neutral-500 z-50`}
                     >
                         {this.props.children}

@@ -1,17 +1,15 @@
 import TransferListener from '@/components/server/TransferListener';
 import React, { useEffect, useState } from 'react';
 import { NavLink, Route, Switch, useRouteMatch } from 'react-router-dom';
-import NavigationBar from '@/components/NavigationBar';
+import PanelLayout from '@/components/PanelLayout';
 import TransitionRouter from '@/TransitionRouter';
 import WebsocketHandler from '@/components/server/WebsocketHandler';
 import { ServerContext } from '@/state/server';
-import { CSSTransition } from 'react-transition-group';
 import Can from '@/components/elements/Can';
 import Spinner from '@/components/elements/Spinner';
 import { NotFound, ServerError } from '@/components/elements/ScreenBlock';
 import { httpErrorToHuman } from '@/api/http';
 import { useStoreState } from 'easy-peasy';
-import SubNavigation from '@/components/elements/SubNavigation';
 import InstallListener from '@/components/server/InstallListener';
 import ErrorBoundary from '@/components/elements/ErrorBoundary';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -30,6 +28,7 @@ export default () => {
 
     const id = ServerContext.useStoreState((state) => state.server.data?.id);
     const uuid = ServerContext.useStoreState((state) => state.server.data?.uuid);
+    const name = ServerContext.useStoreState((state) => state.server.data?.name);
     const inConflictState = ServerContext.useStoreState((state) => state.server.inConflictState);
     const canObserveSoftwareChange = ServerContext.useStoreState(
         ({ server: { data } }) => !!data?.beaconSoftwareChange && !data.isNodeUnderMaintenance && !data.isTransferring
@@ -67,9 +66,45 @@ export default () => {
         };
     }, [match.params.id]);
 
+    const navigation = uuid && id && (
+        <>
+            {routes.server
+                .filter(
+                    (route) =>
+                        !!route.name &&
+                        (!route.ownerOnly || rootAdmin || isOwner) &&
+                        (!route.beaconCapability || beaconCapabilities?.[route.beaconCapability])
+                )
+                .map((route) => {
+                    const link = (
+                        <NavLink key={route.path} to={to(route.path, true)} exact={route.exact}>
+                            {route.name}
+                        </NavLink>
+                    );
+                    return route.permission ? (
+                        <Can key={route.path} action={route.permission} matchAny>
+                            {link}
+                        </Can>
+                    ) : (
+                        link
+                    );
+                })}
+            {rootAdmin && (
+                <a
+                    href={`/admin/servers/view/${serverId}`}
+                    target={'_blank'}
+                    rel={'noopener noreferrer'}
+                    aria-label={'Manage server in Admin'}
+                >
+                    <FontAwesomeIcon icon={faExternalLinkAlt} />
+                    <span className={'hidden obsidian-admin-link-label'}>Manage in Admin</span>
+                </a>
+            )}
+        </>
+    );
+
     return (
-        <React.Fragment key={'server-router'}>
-            <NavigationBar />
+        <PanelLayout key={'server-router'} navigation={navigation} sectionTitle={name}>
             {!uuid || !id ? (
                 error ? (
                     <ServerError message={error} />
@@ -78,38 +113,6 @@ export default () => {
                 )
             ) : (
                 <>
-                    <CSSTransition timeout={150} classNames={'fade'} appear in>
-                        <SubNavigation>
-                            <div>
-                                {routes.server
-                                    .filter(
-                                        (route) =>
-                                            !!route.name &&
-                                            (!route.ownerOnly || rootAdmin || isOwner) &&
-                                            (!route.beaconCapability || beaconCapabilities?.[route.beaconCapability])
-                                    )
-                                    .map((route) =>
-                                        route.permission ? (
-                                            <Can key={route.path} action={route.permission} matchAny>
-                                                <NavLink to={to(route.path, true)} exact={route.exact}>
-                                                    {route.name}
-                                                </NavLink>
-                                            </Can>
-                                        ) : (
-                                            <NavLink key={route.path} to={to(route.path, true)} exact={route.exact}>
-                                                {route.name}
-                                            </NavLink>
-                                        )
-                                    )}
-                                {rootAdmin && (
-                                    // eslint-disable-next-line react/jsx-no-target-blank
-                                    <a href={`/admin/servers/view/${serverId}`} target={'_blank'}>
-                                        <FontAwesomeIcon icon={faExternalLinkAlt} />
-                                    </a>
-                                )}
-                            </div>
-                        </SubNavigation>
-                    </CSSTransition>
                     <InstallListener />
                     <TransferListener />
                     <WebsocketHandler />
@@ -139,6 +142,6 @@ export default () => {
                     )}
                 </>
             )}
-        </React.Fragment>
+        </PanelLayout>
     );
 };

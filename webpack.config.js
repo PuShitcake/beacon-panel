@@ -13,7 +13,13 @@ module.exports = {
     performance: {
         hints: false,
     },
-    entry: ['react-hot-loader/patch', './resources/scripts/index.tsx'],
+    entry: {
+        main: ['react-hot-loader/patch', './resources/scripts/index.tsx'],
+        'admin-appearance': {
+            import: './resources/scripts/admin/appearance.tsx',
+            filename: isProduction ? 'admin-appearance.[chunkhash:8].js' : 'admin-appearance.[fullhash:8].js',
+        },
+    },
     output: {
         path: path.join(__dirname, '/public/assets'),
         filename: isProduction ? 'bundle.[chunkhash:8].js' : 'bundle.[fullhash:8].js',

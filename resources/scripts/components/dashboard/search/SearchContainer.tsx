@@ -5,7 +5,7 @@ import useEventListener from '@/plugins/useEventListener';
 import SearchModal from '@/components/dashboard/search/SearchModal';
 import Tooltip from '@/components/elements/tooltip/Tooltip';
 
-export default () => {
+export default ({ labelled = false }: { labelled?: boolean }) => {
     const [visible, setVisible] = useState(false);
 
     useEventListener('keydown', (e: KeyboardEvent) => {
@@ -19,11 +19,17 @@ export default () => {
     return (
         <>
             {visible && <SearchModal appear visible={visible} onDismissed={() => setVisible(false)} />}
-            <Tooltip placement={'bottom'} content={'Search'}>
-                <div className={'navigation-link'} onClick={() => setVisible(true)}>
-                    <FontAwesomeIcon icon={faSearch} />
-                </div>
-            </Tooltip>
+            {labelled ? (
+                <button type={'button'} className={'obsidian-nav-item'} onClick={() => setVisible(true)}>
+                    <FontAwesomeIcon icon={faSearch} /> Search
+                </button>
+            ) : (
+                <Tooltip placement={'bottom'} content={'Search'}>
+                    <div className={'navigation-link'} onClick={() => setVisible(true)}>
+                        <FontAwesomeIcon icon={faSearch} />
+                    </div>
+                </Tooltip>
+            )}
         </>
     );
 };

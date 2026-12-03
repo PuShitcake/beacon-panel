@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { deepmerge, deepmergeCustom } from 'deepmerge-ts';
 import { theme } from 'twin.macro';
 import { hexToRgba } from '@/lib/helpers';
+import { usePanelTheme } from '@/plugins/usePanelTheme';
 
 ChartJS.register(LineElement, PointElement, Filler, LinearScale);
 
@@ -45,13 +46,13 @@ const options: ChartOptions<'line'> = {
             type: 'linear',
             grid: {
                 display: true,
-                color: theme('colors.gray.700'),
+                color: 'hsl(209, 18%, 30%)',
                 drawBorder: false,
             },
             ticks: {
                 display: true,
                 count: 3,
-                color: theme('colors.gray.200'),
+                color: 'hsl(210, 16%, 82%)',
                 font: {
                     family: theme('fontFamily.sans'),
                     size: 11,
@@ -70,8 +71,9 @@ const options: ChartOptions<'line'> = {
     },
 };
 
-function getOptions(opts?: DeepPartial<ChartOptions<'line'>> | undefined): ChartOptions<'line'> {
-    return deepmerge(options, opts || {});
+function getOptions(opts?: DeepPartial<ChartOptions<'line'>>, obsidian = false): ChartOptions<'line'> {
+    const palette = obsidian ? { scales: { y: { grid: { color: '#363a43' }, ticks: { color: '#ccd0d7' } } } } : {};
+    return deepmerge(options, palette, opts || {});
 }
 
 type ChartDatasetCallback = (value: ChartDataset<'line'>, index: number) => ChartDataset<'line'>;
@@ -129,8 +131,10 @@ interface UseChartOptions {
 }
 
 function useChart(label: string, opts?: UseChartOptions) {
+    const obsidian = usePanelTheme() === 'obsidian';
     const options = getOptions(
-        typeof opts?.options === 'number' ? { scales: { y: { min: 0, suggestedMax: opts.options } } } : opts?.options
+        typeof opts?.options === 'number' ? { scales: { y: { min: 0, suggestedMax: opts.options } } } : opts?.options,
+        obsidian
     );
     const [data, setData] = useState(getEmptyData(label, opts?.sets || 1, opts?.callback));
 

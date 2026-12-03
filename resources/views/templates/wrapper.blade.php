@@ -35,6 +35,7 @@
         @yield('assets')
 
         @include('layouts.scripts')
+        @include('partials.panel-theme')
     </head>
     <body class="{{ $css['body'] ?? 'bg-neutral-50' }}">
         @section('content')

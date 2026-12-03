@@ -10,6 +10,7 @@ import FileManagerContainer from '@/components/server/files/FileManagerContainer
 import SettingsContainer from '@/components/server/settings/SettingsContainer';
 import AccountOverviewContainer from '@/components/dashboard/AccountOverviewContainer';
 import AccountApiContainer from '@/components/dashboard/AccountApiContainer';
+import AccountAppearanceContainer from '@/components/dashboard/AccountAppearanceContainer';
 import AccountSSHContainer from '@/components/dashboard/ssh/AccountSSHContainer';
 import ActivityLogContainer from '@/components/dashboard/activity/ActivityLogContainer';
 import ServerActivityLogContainer from '@/components/server/ServerActivityLogContainer';
@@ -70,6 +71,11 @@ export default {
             path: '/activity',
             name: 'Activity',
             component: ActivityLogContainer,
+        },
+        {
+            path: '/appearance',
+            name: 'Appearance',
+            component: AccountAppearanceContainer,
         },
     ],
     server: [

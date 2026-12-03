@@ -13,6 +13,7 @@ import { theme as th } from 'twin.macro';
 import useEventListener from '@/plugins/useEventListener';
 import { debounce } from 'debounce';
 import { usePersistedState } from '@/plugins/usePersistedState';
+import { usePanelTheme } from '@/plugins/usePanelTheme';
 import { SocketEvent, SocketRequest } from '@/components/server/events';
 import classNames from 'classnames';
 import { ChevronDoubleRightIcon } from '@heroicons/react/solid';
@@ -56,7 +57,8 @@ export default () => {
     const TERMINAL_PRELUDE = '\u001b[1m\u001b[33mcontainer@pterodactyl~ \u001b[0m';
     const ref = useRef<HTMLDivElement>(null);
     const terminal = useMemo(() => new Terminal({ ...terminalProps }), []);
-    const fitAddon = new FitAddon();
+    const panelTheme = usePanelTheme();
+    const fitAddon = useMemo(() => new FitAddon(), []);
     const searchAddon = new SearchAddon();
     const searchBar = new SearchBarAddon({ searchAddon });
     const webLinksAddon = new WebLinksAddon();
@@ -157,10 +159,18 @@ export default () => {
         }
     }, [terminal, connected]);
 
+    useEffect(() => {
+        terminal.setOption('theme', panelTheme === 'obsidian' ? { ...theme, background: '#0a0b0d' } : theme);
+        const frame = requestAnimationFrame(() => {
+            if (terminal.element?.isConnected) fitAddon.fit();
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [terminal, fitAddon, panelTheme]);
+
     useEventListener(
         'resize',
         debounce(() => {
-            if (terminal.element) {
+            if (terminal.element?.isConnected) {
                 fitAddon.fit();
             }
         }, 100)
@@ -202,7 +212,9 @@ export default () => {
         <div className={classNames(styles.terminal, 'relative')}>
             <SpinnerOverlay visible={!connected} size={'large'} />
             <div
-                className={classNames(styles.container, styles.overflows_container, { 'rounded-b': !canSendCommands })}
+                className={classNames(styles.container, styles.overflows_container, 'panel-terminal-output', {
+                    'rounded-b': !canSendCommands,
+                })}
             >
                 <div className={'h-full'}>
                     <div id={styles.terminal} ref={ref} />

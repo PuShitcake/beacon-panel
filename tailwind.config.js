@@ -1,17 +1,21 @@
 const colors = require('tailwindcss/colors');
 
-const gray = {
-    50: 'hsl(216, 33%, 97%)',
-    100: 'hsl(214, 15%, 91%)',
-    200: 'hsl(210, 16%, 82%)',
-    300: 'hsl(211, 13%, 65%)',
-    400: 'hsl(211, 10%, 53%)',
-    500: 'hsl(211, 12%, 43%)',
-    600: 'hsl(209, 14%, 37%)',
-    700: 'hsl(209, 18%, 30%)',
-    800: 'hsl(209, 20%, 25%)',
-    900: 'hsl(210, 24%, 16%)',
-};
+const channelColor = (name, fallback) => ({ opacityValue = 1 } = {}) => `hsl(var(${name}, ${fallback}) / ${opacityValue})`;
+
+const gray = Object.fromEntries(Object.entries({
+    50: '216 33% 97%',
+    100: '214 15% 91%',
+    200: '210 16% 82%',
+    300: '211 13% 65%',
+    400: '211 10% 53%',
+    500: '211 12% 43%',
+    600: '209 14% 37%',
+    700: '209 18% 30%',
+    800: '209 20% 25%',
+    900: '210 24% 16%',
+}).map(([shade, fallback]) => [shade, channelColor(`--panel-gray-${shade}`, fallback)]));
+
+const mutedText = { 500: channelColor('--panel-gray-400', '211 12% 43%') };
 
 module.exports = {
     content: [
@@ -30,6 +34,10 @@ module.exports = {
                 gray: gray,
                 neutral: gray,
                 cyan: colors.cyan,
+            },
+            textColor: {
+                gray: mutedText,
+                neutral: mutedText,
             },
             fontSize: {
                 '2xs': '0.625rem',

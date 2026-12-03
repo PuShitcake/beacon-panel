@@ -15,7 +15,7 @@
 @section('content')
 <div class="row">
     <div class="col-xs-12">
-        <div class="box
+        <div class="box admin-system-information
             @if($version->isLatestPanel())
                 box-success
             @else
@@ -35,19 +35,27 @@
         </div>
     </div>
 </div>
-<div class="row">
-    <div class="col-xs-6 col-sm-3 text-center">
-        <a href="{{ $version->getDiscord() }}"><button class="btn btn-warning" style="width:100%;"><i class="fa fa-fw fa-support"></i> Get Help <small>(via Discord)</small></button></a>
+<div class="row admin-overview-resources">
+    <div class="col-xs-6 col-sm-3 text-center admin-overview-resource">
+        <a href="{{ $version->getDiscord() }}" class="btn btn-warning btn-block admin-overview-link">
+            <i class="fa fa-fw fa-support" aria-hidden="true"></i> <span>Get Help <small>(via Discord)</small></span>
+        </a>
     </div>
-    <div class="col-xs-6 col-sm-3 text-center">
-        <a href="https://pterodactyl.io"><button class="btn btn-primary" style="width:100%;"><i class="fa fa-fw fa-link"></i> Documentation</button></a>
+    <div class="col-xs-6 col-sm-3 text-center admin-overview-resource">
+        <a href="https://pterodactyl.io" class="btn btn-primary btn-block admin-overview-link">
+            <i class="fa fa-fw fa-link" aria-hidden="true"></i> <span>Documentation</span>
+        </a>
     </div>
     <div class="clearfix visible-xs-block">&nbsp;</div>
-    <div class="col-xs-6 col-sm-3 text-center">
-        <a href="https://github.com/pterodactyl/panel"><button class="btn btn-primary" style="width:100%;"><i class="fa fa-fw fa-support"></i> GitHub</button></a>
+    <div class="col-xs-6 col-sm-3 text-center admin-overview-resource">
+        <a href="https://github.com/pterodactyl/panel" class="btn btn-primary btn-block admin-overview-link">
+            <i class="fa fa-fw fa-github" aria-hidden="true"></i> <span>GitHub</span>
+        </a>
     </div>
-    <div class="col-xs-6 col-sm-3 text-center">
-        <a href="{{ $version->getDonations() }}"><button class="btn btn-success" style="width:100%;"><i class="fa fa-fw fa-money"></i> Support the Project</button></a>
+    <div class="col-xs-6 col-sm-3 text-center admin-overview-resource">
+        <a href="{{ $version->getDonations() }}" class="btn btn-success btn-block admin-overview-link">
+            <i class="fa fa-fw fa-money" aria-hidden="true"></i> <span>Support the Project</span>
+        </a>
     </div>
 </div>
 @endsection

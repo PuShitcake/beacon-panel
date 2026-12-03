@@ -19,29 +19,34 @@
             <div class="box-header with-border">
                 <h3 class="box-title">Server List</h3>
                 <div class="box-tools search01">
-                    <form action="{{ route('admin.servers') }}" method="GET">
+                    <form action="{{ route('admin.servers') }}" method="GET" role="search" class="admin-server-search">
                         <div class="input-group input-group-sm">
-                            <input type="text" name="filter[*]" class="form-control pull-right" value="{{ request()->input()['filter']['*'] ?? '' }}" placeholder="Search Servers">
+                            <input type="text" name="filter[*]" class="form-control" value="{{ request()->input()['filter']['*'] ?? '' }}" placeholder="Search Servers" aria-label="Search servers">
                             <div class="input-group-btn">
-                                <button type="submit" class="btn btn-default"><i class="fa fa-search"></i></button>
-                                <a href="{{ route('admin.servers.new') }}"><button type="button" class="btn btn-sm btn-primary" style="border-radius: 0 3px 3px 0;margin-left:-1px;">Create New</button></a>
+                                <button type="submit" class="btn btn-default" aria-label="Search">
+                                    <i class="fa fa-search" aria-hidden="true"></i>
+                                    <span class="admin-server-button-label">Search</span>
+                                </button>
                             </div>
                         </div>
+                        <a href="{{ route('admin.servers.new') }}" class="btn btn-sm btn-primary">Create New</a>
                     </form>
                 </div>
             </div>
-            <div class="box-body table-responsive no-padding">
-                <table class="table table-hover">
-                    <tbody>
+            <div class="box-body table-responsive no-padding" role="region" aria-label="Server list" tabindex="0">
+                <table class="table table-hover admin-server-list">
+                    <thead>
                         <tr>
-                            <th>Server Name</th>
-                            <th>UUID</th>
-                            <th>Owner</th>
-                            <th>Node</th>
-                            <th>Connection</th>
-                            <th></th>
-                            <th></th>
+                            <th scope="col">Server Name</th>
+                            <th scope="col">UUID</th>
+                            <th scope="col">Owner</th>
+                            <th scope="col">Node</th>
+                            <th scope="col">Connection</th>
+                            <th scope="col" class="text-center">Status</th>
+                            <th scope="col"><span class="sr-only">Actions</span></th>
                         </tr>
+                    </thead>
+                    <tbody>
                         @foreach ($servers as $server)
                             <tr data-server="{{ $server->uuidShort }}">
                                 <td><a href="{{ route('admin.servers.view', $server->id) }}">{{ $server->name }}</a></td>
@@ -61,7 +66,10 @@
                                     @endif
                                 </td>
                                 <td class="text-center">
-                                    <a class="btn btn-xs btn-default" href="/server/{{ $server->uuidShort }}"><i class="fa fa-wrench"></i></a>
+                                    <a class="btn btn-xs btn-default" href="/server/{{ $server->uuidShort }}" aria-label="Open {{ $server->name }}">
+                                        <i class="fa fa-wrench" aria-hidden="true"></i>
+                                        <span class="admin-server-button-label">Open</span>
+                                    </a>
                                 </td>
                             </tr>
                         @endforeach
