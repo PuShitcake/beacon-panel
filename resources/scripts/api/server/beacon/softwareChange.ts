@@ -13,6 +13,7 @@ export interface SoftwareChangeContext {
     available: boolean;
     current: string | null;
     targets: { key: string; name: string }[];
+    backup_available: boolean;
     operation: SoftwareChangeOperation | null;
 }
 
@@ -26,7 +27,7 @@ export const getSoftwareChangeOperation = async (server: string, operation: stri
 
 export const changeServerSoftware = async (
     server: string,
-    selection: { target: string; project_id?: string; file_id?: string },
+    selection: { target: string; project_id?: string; file_id?: string; without_backup?: true },
     idempotencyKey: string
 ): Promise<SoftwareChangeOperation> =>
     (

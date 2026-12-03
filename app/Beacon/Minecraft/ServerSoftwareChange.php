@@ -53,23 +53,24 @@ class ServerSoftwareChange
             if ($server->mounts()->exists()) {
                 throw new ConflictHttpException('Ask an administrator to detach server mounts before changing software.');
             }
-            if ($server->backup_limit < 1 || $server->backups()->where(fn ($query) => $query
-                ->where('is_successful', true)->orWhereNull('completed_at'))->count() >= $server->backup_limit) {
-                throw new ConflictHttpException('A free backup slot is required before changing server software.');
+            $skipBackup = !$this->hasBackupSlot($server);
+            if ($skipBackup && ($selection['without_backup'] ?? false) !== true) {
+                throw new ConflictHttpException('No backup will be created. Confirm the change without a backup before continuing.');
             }
             if (!in_array(config('queue.connections.' . config('queue.default') . '.driver'), ['redis', 'database', 'sqs', 'beanstalkd'], true)) {
                 throw new ServiceUnavailableHttpException(null, 'An asynchronous queue worker is required to change server software.');
             }
-            $operation->forceFill(['payload' => $selection + [
+            $operation->forceFill(['payload' => array_replace($selection, [
                 'source_egg_id' => $server->egg_id,
                 'target_egg_id' => $target['egg']->id,
                 'target_fingerprint' => $target['fingerprint'],
                 'node_id' => $server->node_id,
                 'owner_id' => $server->owner_id,
+                'skip_backup' => $skipBackup,
                 'phase' => 'stop',
                 'phase_started' => now()->timestamp,
                 'progress' => ['percent' => 0, 'message' => 'Waiting for the software change worker.'],
-            ]])->save();
+            ])])->save();
             $server->forceFill(['status' => Server::STATUS_INSTALLING])->save();
 
             return [$operation, true];
@@ -85,7 +86,8 @@ class ServerSoftwareChange
             }
             try {
                 Activity::event('server:software.change-requested')->actor($user)->subject($server)
-                    ->property('operation', $operation->uuid)->property('target', $selection['target'])->log();
+                    ->property('operation', $operation->uuid)->property('target', $selection['target'])
+                    ->property('backup_skipped', $operation->payload['skip_backup'])->log();
             } catch (\Throwable $exception) {
                 PublicOperationError::report($exception, 'software_change.audit', $operation->id);
             }
@@ -97,6 +99,12 @@ class ServerSoftwareChange
     public function latest(Server $server): ?BeaconOperation
     {
         return $this->operationsFor($server)->latest('id')->first();
+    }
+
+    public function hasBackupSlot(Server $server): bool
+    {
+        return $server->backup_limit > 0 && $server->backups()->where(fn ($query) => $query
+            ->where('is_successful', true)->orWhereNull('completed_at'))->count() < $server->backup_limit;
     }
 
     public function operationsFor(Server $server): \Illuminate\Database\Eloquent\Builder

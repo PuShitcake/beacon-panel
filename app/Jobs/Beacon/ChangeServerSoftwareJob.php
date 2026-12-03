@@ -13,7 +13,7 @@ class ChangeServerSoftwareJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 1200;
+    public int $tries = 1350;
     public int $timeout = 60;
 
     public function __construct(public int $operationId)

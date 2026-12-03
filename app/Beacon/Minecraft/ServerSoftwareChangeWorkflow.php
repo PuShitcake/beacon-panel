@@ -34,8 +34,10 @@ class ServerSoftwareChangeWorkflow
     private const INCLUDE_ALL = ['!**'];
     private const TIMEOUTS = [
         'stop' => 180, 'wait_backup' => 1800, 'clear' => 600, 'wait_install' => 5400,
-        'verify' => 180, 'boot' => 600, 'rollback' => 180, 'wait_restore' => 1800, 'resume' => 600,
+        'verify' => 180, 'boot' => 600, 'finish_offline' => 180, 'rollback' => 180, 'wait_restore' => 1800, 'resume' => 600,
     ];
+    private const STEAM_GAME_DIRECTORIES = ['tf2' => 'tf', 'gmod' => 'garrysmod'];
+    private const TF2_DOWNLOAD_TIMEOUT = 1800;
 
     public function __construct(
         private ServerSoftwareCatalog $catalog,
@@ -80,10 +82,11 @@ class ServerSoftwareChangeWorkflow
             if ($server->owner_id !== $payload['owner_id'] || $server->egg_id !== $payload['source_egg_id']) {
                 return $this->manual($operation);
             }
-        } elseif (in_array($phase, ['wait_install', 'verify', 'boot'], true) && $server->egg_id !== $payload['target_egg_id']) {
+        } elseif (in_array($phase, ['wait_install', 'verify', 'boot', 'finish_offline'], true) && $server->egg_id !== $payload['target_egg_id']) {
             return $this->manual($operation);
         }
-        if (now()->timestamp - $payload['phase_started'] > self::TIMEOUTS[$phase]) {
+        $timeout = $phase === 'boot' && ($payload['tf2_first_download'] ?? false) ? self::TF2_DOWNLOAD_TIMEOUT : self::TIMEOUTS[$phase];
+        if (now()->timestamp - $payload['phase_started'] > $timeout) {
             // A timeout cannot tell us an asynchronous Wings install/restore is safe to overwrite.
             if (in_array($phase, ['wait_install', 'rollback', 'wait_restore'], true)) {
                 return $this->manual($operation);
@@ -97,7 +100,8 @@ class ServerSoftwareChangeWorkflow
             'clear' => $this->install($operation, $server),
             'wait_install' => $this->waitForInstall($operation, $server),
             'verify' => $this->verify($operation, $server),
-            'boot' => $this->state($server) === 'running' && $this->complete($operation, $server, $payload['verified_runtime'] ?? null),
+            'boot' => $this->waitForBoot($operation, $server),
+            'finish_offline' => $this->state($server) === 'offline' && $this->complete($operation, $server, null),
             'rollback' => $this->rollback($operation, $server),
             'wait_restore' => $this->waitForRestore($operation, $server),
             'resume' => $this->state($server) === 'running' && $this->unlockAndFinish($operation, $server, 'The change failed. The previous server was restored and restarted.'),
@@ -116,8 +120,8 @@ class ServerSoftwareChangeWorkflow
         if (!$server || in_array($phase, ['wait_install', 'rollback', 'wait_restore', 'resume'], true)) {
             return $this->manual($operation);
         }
-        if (isset($operation->payload['snapshot'])) {
-            return $this->phase($operation, 'rollback', 90, 'The change failed. Restoring the previous server.');
+        if (isset($operation->payload['snapshot']) || ($operation->payload['files_may_have_changed'] ?? false)) {
+            return $this->installationFailed($operation, 'The change failed.');
         }
 
         $this->unlockAndFinish($operation, $server, 'The change could not start. Server files and software were not changed.');
@@ -141,6 +145,10 @@ class ServerSoftwareChangeWorkflow
 
     public function manual(BeaconOperation $operation): bool
     {
+        if ($operation->payload['skip_backup'] ?? false) {
+            return $this->finish($operation, false, 'No backup was created. The software change needs administrator recovery. Ask an administrator to check the server before reinstalling.', true);
+        }
+
         return $this->finish($operation, false, 'The software change needs administrator recovery. Check the server and its safety backup before starting it.', true);
     }
 
@@ -170,6 +178,9 @@ class ServerSoftwareChangeWorkflow
         }
         if ($state !== 'offline') {
             return false;
+        }
+        if ($operation->payload['skip_backup'] ?? false) {
+            return $this->phase($operation, 'clear', 45, 'Preparing a clean installation without a backup.');
         }
 
         // Wrap backup creation and saving its ID together. A retry cannot create a second backup
@@ -201,7 +212,10 @@ class ServerSoftwareChangeWorkflow
     private function install(BeaconOperation $operation, Server $server): bool
     {
         $target = $this->target($operation, $server);
-        $this->assertRestorable($this->backup($operation, $server));
+        $skipBackup = $operation->payload['skip_backup'] ?? false;
+        if (!$skipBackup) {
+            $this->assertRestorable($this->backup($operation, $server));
+        }
         if ($this->state($server) !== 'offline') {
             throw new \RuntimeException('The server must stay offline when preparing the installation.');
         }
@@ -215,6 +229,10 @@ class ServerSoftwareChangeWorkflow
 
             return $name;
         }, $files->getDirectory('/'));
+        if ($skipBackup && !isset($operation->payload['files_may_have_changed'])) {
+            // Persist this before requesting deletion, including when the response is lost.
+            $operation->forceFill(['payload' => $operation->payload + ['files_may_have_changed' => true]])->save();
+        }
         if ($names !== []) {
             $files->deleteFiles('/', array_slice($names, 0, 100));
 
@@ -241,7 +259,7 @@ class ServerSoftwareChangeWorkflow
             $this->wings->setServer($server)->reinstall();
         } catch (DaemonConnectionException $exception) {
             if (in_array($exception->getStatusCode(), [400, 401, 403, 404, 409, 422], true)) {
-                return $this->phase($operation, 'rollback', 90, 'Wings rejected the install. Restoring the previous server.');
+                return $this->installationFailed($operation, 'Wings rejected the install.');
             }
             PublicOperationError::report($exception, 'software_change.install_dispatch', $operation->id);
         }
@@ -255,7 +273,7 @@ class ServerSoftwareChangeWorkflow
             return false;
         }
         if (!$operation->payload['install_succeeded']) {
-            return $this->phase($operation, 'rollback', 90, 'Installation failed. Restoring the previous server.');
+            return $this->installationFailed($operation, 'Installation failed.');
         }
 
         return $this->phase($operation, 'verify', 80, 'Verifying the installed software.');
@@ -263,19 +281,65 @@ class ServerSoftwareChangeWorkflow
 
     private function verify(BeaconOperation $operation, Server $server): bool
     {
+        $target = $operation->payload['target'];
         $release = null;
-        if ($operation->payload['target'] === 'curseforge') {
+        if ($target === 'curseforge') {
             $release = $this->curseForge->resolve($server, $this->files, $this->wings, []);
             $this->runtime->applyNativeCurseForgeImage($server, $release['java_version']);
         }
-        if (!$operation->payload['was_running']) {
+        $firstDownload = false;
+        if (isset(self::STEAM_GAME_DIRECTORIES[$target]) && !$this->hasSteamGameFiles($server, self::STEAM_GAME_DIRECTORIES[$target])) {
+            $autoUpdate = $target === 'tf2' ? $server->variables()->where('env_variable', 'AUTO_UPDATE')->first() : null;
+            $firstDownload = (string) ($autoUpdate?->server_value ?? $autoUpdate?->default_value) === '1';
+            if (!$firstDownload) {
+                return $this->installationFailed($operation, 'Steam did not install the required game files.');
+            }
+        }
+        if (!$operation->payload['was_running'] && !$firstDownload) {
             return $this->complete($operation, $server, $release);
         }
 
-        $this->phase($operation, 'boot', 85, 'Starting the new software.', ['verified_runtime' => $release]);
+        $message = $firstDownload ? 'Downloading the remaining Team Fortress 2 files on first start.' : 'Starting the new software.';
+        $this->phase($operation, 'boot', 85, $message, ['verified_runtime' => $release, 'tf2_first_download' => $firstDownload]);
         $this->power->setServer($server)->send('start');
 
         return false;
+    }
+
+    private function waitForBoot(BeaconOperation $operation, Server $server): bool
+    {
+        if ($this->state($server) !== 'running') {
+            return false;
+        }
+        $game = self::STEAM_GAME_DIRECTORIES[$operation->payload['target']] ?? null;
+        if ($game !== null && !$this->hasSteamGameFiles($server, $game)) {
+            return $this->installationFailed($operation, 'The started server is missing required Steam game files.');
+        }
+        if ($operation->payload['was_running']) {
+            return $this->complete($operation, $server, $operation->payload['verified_runtime'] ?? null);
+        }
+
+        $this->phase($operation, 'finish_offline', 89, 'Game files verified. Returning the server to its previous offline state.');
+        $this->power->setServer($server)->send('stop');
+
+        return false;
+    }
+
+    private function hasSteamGameFiles(Server $server, string $game): bool
+    {
+        $files = $this->files->setServer($server);
+        $root = array_column($files->getDirectory('/'), null, 'name');
+        if (($root['srcds_run']['file'] ?? null) !== true || ($root['srcds_run']['symlink'] ?? null) !== false
+            || ($root['srcds_run']['size'] ?? 0) < 1
+            || ($root[$game]['file'] ?? null) !== false || ($root[$game]['symlink'] ?? null) !== false) {
+            return false;
+        }
+
+        $entries = array_column($files->getDirectory('/' . $game), null, 'name');
+
+        return ($entries['gameinfo.txt']['file'] ?? null) === true && ($entries['gameinfo.txt']['symlink'] ?? null) === false
+            && ($entries['gameinfo.txt']['size'] ?? 0) > 0
+            && ($entries['maps']['file'] ?? null) === false && ($entries['maps']['symlink'] ?? null) === false;
     }
 
     private function rollback(BeaconOperation $operation, Server $server): bool
@@ -289,6 +353,9 @@ class ServerSoftwareChangeWorkflow
 
             return false;
         }
+        if ($operation->payload['skip_backup'] ?? false) {
+            return $this->finishFailedChangeWithoutBackup($operation, $server);
+        }
         $backup = $this->backup($operation, $server);
         $this->assertRestorable($backup);
         $snapshot = json_decode(Crypt::decryptString($operation->payload['snapshot']), true, 32, JSON_THROW_ON_ERROR);
@@ -301,6 +368,34 @@ class ServerSoftwareChangeWorkflow
         $this->backups->setServer($server)->restore($backup, $url, true);
 
         return false;
+    }
+
+    private function installationFailed(BeaconOperation $operation, string $message): bool
+    {
+        if ($operation->payload['skip_backup'] ?? false) {
+            return $this->phase($operation, 'rollback', 90, $message . ' No backup was created. Stopping the incomplete installation.', [
+                'failure_message' => $message,
+            ]);
+        }
+
+        return $this->phase($operation, 'rollback', 90, $message . ' Restoring the previous server.');
+    }
+
+    private function finishFailedChangeWithoutBackup(BeaconOperation $operation, Server $server): bool
+    {
+        return DB::transaction(function () use ($operation, $server) {
+            $current = Server::query()->lockForUpdate()->findOrFail($server->id);
+            if ($current->egg_id !== $server->egg_id || $current->status !== Server::STATUS_INSTALLING
+                || $current->owner_id !== $operation->payload['owner_id'] || $current->node_id !== $operation->payload['node_id']) {
+                return $this->manual($operation);
+            }
+
+            $this->clearContentRecords($current);
+            $current->forceFill(['status' => Server::STATUS_INSTALL_FAILED])->save();
+
+            return $this->finish($operation, false, $operation->payload['failure_message']
+                . ' No backup was created. Ask an administrator to reinstall the server.', true);
+        });
     }
 
     private function waitForRestore(BeaconOperation $operation, Server $server): bool
@@ -328,19 +423,29 @@ class ServerSoftwareChangeWorkflow
             if ($current->egg_id !== $operation->payload['target_egg_id'] || $current->status !== Server::STATUS_INSTALLING) {
                 throw new \RuntimeException('Server configuration changed during finalization.');
             }
-            foreach ([BeaconAddonInstallation::class, BeaconContentInstallation::class, BeaconModpackInstallation::class, BeaconServerMetadata::class] as $record) {
-                $record::query()->where('server_id', $server->id)->delete();
-            }
+            $this->clearContentRecords($current);
             if ($release !== null) {
                 $this->recordCurseForgeInstall($operation, $current, $release);
             }
-            $this->backup($operation, $current)->forceFill(['is_locked' => false])->save();
+            $skipBackup = $operation->payload['skip_backup'] ?? false;
+            if (!$skipBackup) {
+                $this->backup($operation, $current)->forceFill(['is_locked' => false])->save();
+            }
             $current->forceFill(['status' => null, 'installed_at' => now()])->save();
-            $this->finish($operation, true, 'Server software changed successfully. The previous files are in Backups.');
+            $this->finish($operation, true, $skipBackup
+                ? 'Server software changed successfully. No backup was created.'
+                : 'Server software changed successfully. The previous files are in Backups.');
         });
         $this->audit($operation, $server);
 
         return true;
+    }
+
+    private function clearContentRecords(Server $server): void
+    {
+        foreach ([BeaconAddonInstallation::class, BeaconContentInstallation::class, BeaconModpackInstallation::class, BeaconServerMetadata::class] as $record) {
+            $record::query()->where('server_id', $server->id)->delete();
+        }
     }
 
     private function recordCurseForgeInstall(BeaconOperation $operation, Server $server, array $release): void
@@ -434,7 +539,8 @@ class ServerSoftwareChangeWorkflow
     {
         try {
             Activity::event('server:software.changed')->actor($operation->user)->subject($server)
-                ->property('operation', $operation->uuid)->property('target', $operation->payload['target'])->log();
+                ->property('operation', $operation->uuid)->property('target', $operation->payload['target'])
+                ->property('backup_skipped', $operation->payload['skip_backup'] ?? false)->log();
         } catch (\Throwable $exception) {
             PublicOperationError::report($exception, 'software_change.audit', $operation->id);
         }

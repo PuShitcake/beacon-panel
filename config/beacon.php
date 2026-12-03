@@ -4,7 +4,7 @@ return [
     'software_change' => [
         'targets' => array_filter(array_map('trim', explode(',', (string) env(
             'BEACON_SOFTWARE_CHANGE_TARGETS',
-            'vanilla,paper,paper-geyser,fabric,curseforge,bedrock,velocity',
+            'vanilla,paper,paper-geyser,fabric,curseforge,bedrock,velocity,tf2,gmod',
         )))),
     ],
     'self_service_enabled' => env('BEACON_SELF_SERVICE_ENABLED', false),

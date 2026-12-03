@@ -20,6 +20,8 @@ class ServerSoftwareCatalog
         'curseforge' => ['CurseForge Generic', null],
         'bedrock' => ['Vanilla Bedrock', 'ghcr.io/parkervcp/yolks:debian'],
         'velocity' => ['Velocity', 'ghcr.io/pterodactyl/yolks:java_25'],
+        'tf2' => ['Team Fortress 2', 'ghcr.io/parkervcp/games:source'],
+        'gmod' => ["Garry's Mod - Reworked", 'ghcr.io/parkervcp/games:source'],
     ];
 
     public function __construct(
@@ -69,6 +71,8 @@ class ServerSoftwareCatalog
                 'PROJECT_ID' => $selection['project_id'] ?? '',
                 'VERSION' => $selection['file_id'] ?? 'latest',
             ]));
+        } elseif ($key === 'gmod') {
+            $environment['STEAM_ACC'] = '';
         }
         try {
             $this->variables->setUserLevel(User::USER_LEVEL_ADMIN)->handle($egg->id, $environment);
@@ -104,6 +108,13 @@ class ServerSoftwareCatalog
             || !$script->script_container || !$script->script_entry
             || ($image !== null && !in_array($image, $egg->docker_images ?? [], true))) {
             return null;
+        }
+
+        if ($key === 'gmod') {
+            $rules = $egg->variables()->where('env_variable', 'STEAM_ACC')->value('rules');
+            if (!is_string($rules) || validator(['token' => ''], ['token' => $rules])->fails()) {
+                return null;
+            }
         }
 
         return $egg;

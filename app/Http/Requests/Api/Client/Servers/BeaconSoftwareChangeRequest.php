@@ -25,6 +25,7 @@ class BeaconSoftwareChangeRequest extends ClientApiRequest
             'project_id' => ['required_if:target,curseforge', 'prohibited_unless:target,curseforge', 'string', 'regex:/^[1-9][0-9]{0,18}$/D'],
             'file_id' => ['sometimes', 'prohibited_unless:target,curseforge', 'string', 'regex:/^(?:[1-9][0-9]{0,18}|latest)$/D'],
             'acknowledged' => 'accepted',
+            'without_backup' => 'sometimes|accepted',
         ];
     }
 }

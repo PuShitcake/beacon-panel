@@ -40,6 +40,7 @@ export default () => {
     const currentOperation = operation ?? context?.operation;
     const operationId = active(currentOperation) ? currentOperation?.uuid : undefined;
     const curseForge = target === 'curseforge';
+    const withoutBackup = context?.backup_available === false;
     const ready =
         !!target && (!curseForge || (validId(project.trim()) && (file.trim() === 'latest' || validId(file.trim()))));
 
@@ -73,7 +74,11 @@ export default () => {
 
     const submit = async () => {
         if (!ready || request.current.sending) return;
-        const selection = curseForge ? { target, project_id: project.trim(), file_id: file.trim() } : { target };
+        const selection = {
+            target,
+            ...(curseForge ? { project_id: project.trim(), file_id: file.trim() } : {}),
+            ...(withoutBackup ? { without_backup: true as const } : {}),
+        };
         const intent = JSON.stringify(selection);
         if (request.current.intent !== intent) request.current = { intent, key: uuid(), sending: false };
         request.current.sending = true;
@@ -112,6 +117,7 @@ export default () => {
             {!operationId && (!currentOperation?.manual_recovery || !server.beaconSoftwareChange) && (
                 <>
                     <p css={tw`text-sm mt-2`}>Install different software on this server while keeping its address.</p>
+                    {withoutBackup && <p css={tw`text-sm text-yellow-300 mt-2`}>No backup will be created.</p>}
                     <div css={tw`mt-6 text-right`}>
                         <Button
                             disabled={!context?.targets.length || !!server.beaconSoftwareChange}
@@ -131,11 +137,21 @@ export default () => {
                 onClose={() => !sending && setOpen(false)}
                 preventExternalClose={sending}
             >
-                <p css={tw`mt-3 text-sm`}>
-                    Beacon will stop the server, create a full backup, and install the new software in an empty server
-                    folder. Existing worlds, mods, and plugins stay in the backup. If installation fails, Beacon will
-                    try to restore the previous software and files.
-                </p>
+                {withoutBackup ? (
+                    <div css={tw`mt-3 text-sm text-yellow-300`}>
+                        <p css={tw`font-semibold`}>No backup will be created.</p>
+                        <p css={tw`mt-1`}>
+                            There is no free backup slot. Changing software will delete all current server files. Beacon
+                            cannot restore those files if installation fails.
+                        </p>
+                    </div>
+                ) : (
+                    <p css={tw`mt-3 text-sm`}>
+                        Beacon will stop the server, create a full backup, and install the new software in an empty
+                        server folder. Existing game files stay in the backup. If installation fails, Beacon will try to
+                        restore the previous software and files.
+                    </p>
+                )}
                 <label css={tw`block mt-4 text-sm`} htmlFor={'software-change-target'}>
                     Server software
                 </label>
@@ -152,6 +168,12 @@ export default () => {
                         </option>
                     ))}
                 </Select>
+                {target === 'tf2' && (
+                    <p css={tw`mt-4 text-sm`}>
+                        Beacon may start Team Fortress 2 to finish downloading the game, then return the server to its
+                        previous power state.
+                    </p>
+                )}
                 {curseForge && (
                     <div css={tw`mt-4 space-y-3`}>
                         <div>

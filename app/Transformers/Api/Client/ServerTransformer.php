@@ -41,7 +41,7 @@ class ServerTransformer extends BaseClientTransformer
         $user = $this->request->user();
         $softwareChange = null;
         if (($user->root_admin || $user->id === $server->owner_id)
-            && in_array($server->status, [Server::STATUS_INSTALLING, Server::STATUS_RESTORING_BACKUP], true)) {
+            && in_array($server->status, [Server::STATUS_INSTALLING, Server::STATUS_INSTALL_FAILED, Server::STATUS_RESTORING_BACKUP], true)) {
             $softwareChange = BeaconOperation::query()->where('server_id', $server->id)->where('type', ServerSoftwareChange::TYPE)
                 ->latest('id')->first(['status', 'error_code']);
         }

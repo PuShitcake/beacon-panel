@@ -26,6 +26,7 @@ class BeaconSoftwareChangeController extends ClientApiController
             'available' => $supported,
             'current' => $supported ? $server->egg->name : null,
             'targets' => $this->catalog->options($server),
+            'backup_available' => $supported && $this->change->hasBackupSlot($server),
             'operation' => $latest ? $this->operationData($latest) : null,
         ]]);
     }
@@ -34,6 +35,9 @@ class BeaconSoftwareChangeController extends ClientApiController
     {
         $target = $request->validated('target');
         $selection = ['target' => $target];
+        if ($request->boolean('without_backup')) {
+            $selection['without_backup'] = true;
+        }
         if ($target === 'curseforge') {
             $selection += ['project_id' => $request->validated('project_id'), 'file_id' => $request->validated('file_id', 'latest')];
         }
