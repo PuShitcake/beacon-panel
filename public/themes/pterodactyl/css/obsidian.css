@@ -214,6 +214,10 @@ input[name='panel-theme']:is(:checked, :focus-visible) + .panel-theme-option {
     flex: none;
 }
 
+.obsidian-nav-item > .admin-dashboard-icon {
+    display: contents;
+}
+
 .obsidian-account-avatar {
     flex: none;
     width: 1rem;
@@ -453,6 +457,116 @@ input[name='panel-theme']:is(:checked, :focus-visible) + .panel-theme-option {
 
 [data-panel-theme='obsidian'] .panel-auth-card input:focus {
     border-color: var(--obsidian-accent);
+}
+
+[data-panel-theme='obsidian'] .panel-auth:has(.panel-login-layout) {
+    min-height: 100svh;
+    background: radial-gradient(ellipse at 18% 0%, #1b2b2a, transparent 52%), var(--obsidian-bg);
+}
+
+[data-panel-theme='obsidian'] .panel-auth .panel-login-container {
+    width: min(100%, 58rem);
+    max-width: none;
+}
+
+.panel-login-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    overflow: hidden;
+    border: 1px solid var(--obsidian-border);
+    border-radius: 1rem;
+    background: var(--obsidian-surface);
+    box-shadow: 0 1.5rem 4rem #0005;
+}
+
+.panel-login-brand {
+    position: relative;
+    isolation: isolate;
+    min-height: 30rem;
+    padding: clamp(1.5rem, 4vw, 3rem);
+    overflow: hidden;
+    background: #142323 url('../images/login-minecraft.png') 54% center / cover no-repeat;
+}
+
+.panel-login-brand::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: linear-gradient(180deg, #10161be6, #10161b30 47%, #10161b10 70%, #10161b70);
+    content: '';
+}
+
+.panel-login-brand > p {
+    max-width: 19rem;
+    color: #e2fbf3;
+    font-size: clamp(2rem, 4vw, 3.25rem);
+    font-weight: 650;
+    line-height: 1.05;
+    letter-spacing: -0.04em;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+}
+
+.panel-login-content {
+    align-self: center;
+    padding: clamp(1.5rem, 4vw, 3rem);
+}
+
+.panel-login-content .panel-auth-title {
+    margin: 0 0 1.5rem;
+    padding: 0;
+    color: var(--obsidian-text);
+    font-weight: 650;
+    text-align: left;
+}
+
+[data-panel-theme='obsidian'] .panel-login-content .panel-auth-card {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.panel-login-content button[type='submit'] {
+    border-color: transparent;
+    background: var(--obsidian-accent);
+    color: #102421;
+    font-weight: 700;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+.panel-login-content button[type='submit']:hover:not(:disabled) {
+    border-color: transparent;
+    background: #b1f3e5;
+}
+
+[data-panel-theme='obsidian'] .panel-login-content .panel-login-recovery {
+    color: var(--obsidian-accent);
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+.panel-login-recovery:hover {
+    text-decoration: underline;
+}
+
+@media (max-width: 740px) {
+    .panel-login-layout {
+        grid-template-columns: minmax(0, 1fr);
+        max-width: 30rem;
+        margin-inline: auto;
+    }
+
+    .panel-login-brand {
+        min-height: 7rem;
+        padding-block: 1rem;
+        background-position: center top;
+    }
+
+    .panel-login-brand::before {
+        background: linear-gradient(180deg, #10161bdb, #10161b70 48%, #10161b10);
+    }
 }
 
 [data-panel-theme='obsidian'] .panel-admin :is(.content-wrapper, .right-side) {

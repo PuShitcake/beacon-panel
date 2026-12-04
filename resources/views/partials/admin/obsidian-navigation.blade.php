@@ -15,7 +15,7 @@
     </div>
     <div class="obsidian-sidebar-links">
         <a href="{{ route('index') }}" class="obsidian-nav-item">
-            <i class="fa fa-server" aria-hidden="true"></i> Dashboard
+            <span class="admin-dashboard-icon" aria-hidden="true"><i class="fa fa-server"></i></span> Dashboard
         </a>
         <nav aria-label="Administration">
             @include('partials.admin.sidebar-menu', ['obsidian' => true])

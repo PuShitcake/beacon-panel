@@ -9,6 +9,7 @@ import { usePanelTheme } from '@/plugins/usePanelTheme';
 
 type Props = React.DetailedHTMLProps<React.FormHTMLAttributes<HTMLFormElement>, HTMLFormElement> & {
     title?: string;
+    loginPage?: boolean;
 };
 
 const Container = styled.div`
@@ -30,14 +31,18 @@ const Container = styled.div`
     `};
 `;
 
-export default forwardRef<HTMLFormElement, Props>(({ title, ...props }, ref) => {
+export default forwardRef<HTMLFormElement, Props>(({ title, loginPage, ...props }, ref) => {
     const name = useStoreState((state) => state.settings.data!.name);
     const obsidian = usePanelTheme() === 'obsidian';
-
-    return (
-        <Container className={'panel-auth-container'}>
-            {obsidian && <p className={'panel-auth-brand'}>{name}</p>}
-            {title && <h2 css={tw`text-3xl text-center text-neutral-100 font-medium py-4`}>{title}</h2>}
+    const showBrandPanel = obsidian && loginPage;
+    const heading = showBrandPanel ? 'Sign in' : title;
+    const form = (
+        <>
+            {heading && (
+                <h2 className={'panel-auth-title'} css={tw`text-3xl text-center text-neutral-100 font-medium py-4`}>
+                    {heading}
+                </h2>
+            )}
             <FlashMessageRender css={tw`mb-2 px-1`} />
             <Form {...props} ref={ref}>
                 <div
@@ -52,6 +57,24 @@ export default forwardRef<HTMLFormElement, Props>(({ title, ...props }, ref) => 
                     <div css={tw`flex-1`}>{props.children}</div>
                 </div>
             </Form>
+        </>
+    );
+
+    return (
+        <Container className={showBrandPanel ? 'panel-auth-container panel-login-container' : 'panel-auth-container'}>
+            {showBrandPanel ? (
+                <div className={'panel-login-layout'}>
+                    <div className={'panel-login-brand'}>
+                        <p>{name}</p>
+                    </div>
+                    <div className={'panel-login-content'}>{form}</div>
+                </div>
+            ) : (
+                <>
+                    {obsidian && <p className={'panel-auth-brand'}>{name}</p>}
+                    {form}
+                </>
+            )}
             <p css={tw`text-center text-neutral-500 text-xs mt-4`}>
                 &copy; 2015 - {new Date().getFullYear()}&nbsp;
                 <a
