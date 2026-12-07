@@ -884,6 +884,54 @@ class NativeCurseForgeInstallationTest extends TestCase
         Bus::assertDispatchedTimes(ProcessModOperationJob::class, 1);
     }
 
+    public function testNativeForgeBetaDependenciesRequireOptInAndCanBeReinstalled(): void
+    {
+        $this->verifiedNativeRuntime();
+        config()->set('beacon.mods.enabled', true);
+        $provider = \Mockery::mock(ContentProvider::class);
+        $root = array_replace($this->modVersion(), [
+            'dependencies' => [['project_id' => 'library', 'dependency_type' => 'required']],
+        ]);
+        $library = array_replace($this->modVersion(), ['id' => 'library-beta', 'project_id' => 'library']);
+        $library['file']['filename'] = 'library-beta.jar';
+        $provider->allows('version')->with('version-1')->andReturn($root);
+        $provider->allows('version')->with('library-beta')->andReturn($library);
+        $provider->allows('versions')->with('library', '1.20.1', 'forge')->andReturn([
+            ['id' => 'library-beta', 'version_type' => 'beta'],
+        ]);
+        app()->instance(ContentProvider::class, $provider);
+        $controller = app(BeaconModController::class);
+        $input = ['version_id' => 'version-1'];
+        foreach (['plan', 'install'] as $action) {
+            try {
+                $controller->{$action}($this->modRequest('POST', $input), $this->server());
+                $this->fail('Automatic beta dependency selection requires opt-in.');
+            } catch (\Symfony\Component\HttpKernel\Exception\ConflictHttpException $exception) {
+                $this->assertStringContainsString('No stable compatible version', $exception->getMessage());
+            }
+        }
+        Bus::assertNotDispatched(ProcessModOperationJob::class);
+
+        $plan = $controller->plan($this->modRequest('GET', $input + ['allow_beta_dependencies' => '1']), $this->server())->getData(true)['data'];
+        $this->assertSame(['version-1', 'library-beta'], array_column($plan['files'], 'version_id'));
+        $controller->install($this->modRequest('POST', $input + ['allow_beta_dependencies' => true]), $this->server());
+        $operation = BeaconOperation::query()->where('type', 'mod.install')->firstOrFail();
+        $this->assertTrue($operation->payload['intent']['allow_beta_dependencies']);
+        $this->assertSame(['version-1', 'library-beta'], array_column($operation->payload['plan']['files'], 'version_id'));
+        $operation->forceFill(['status' => 'succeeded'])->save();
+        $id = DB::table('beacon_content_installations')->insertGetId([
+            'server_id' => 1, 'operation_id' => $operation->id, 'provider' => 'modrinth', 'project_type' => 'mod',
+            'destination' => 'mods', 'project_id' => 'example-mod', 'version_id' => 'version-1', 'filename' => 'fixture.jar',
+            'dependencies' => '["library"]', 'is_dependency' => false,
+        ]);
+        $preview = $controller->plan($this->modRequest('GET', $input + ['allow_beta_dependencies' => '1', 'installation_id' => $id]), $this->server());
+        $this->assertSame(['version-1', 'library-beta'], array_column($preview->getData(true)['data']['files'], 'version_id'));
+        $controller->reinstall($this->modRequest('POST', [], 'reinstall-key'), $this->server(), $id);
+        $reinstall = BeaconOperation::query()->where('type', 'mod.reinstall')->firstOrFail();
+        $this->assertTrue($reinstall->payload['intent']['allow_beta_dependencies']);
+        $this->assertSame(['version-1', 'library-beta'], array_column($reinstall->payload['plan']['files'], 'version_id'));
+    }
+
     public static function modProviders(): array
     {
         return [['modrinth'], ['curseforge']];

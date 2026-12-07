@@ -141,15 +141,15 @@ export default () => {
                     <div css={tw`mt-3 text-sm text-yellow-300`}>
                         <p css={tw`font-semibold`}>No backup will be created.</p>
                         <p css={tw`mt-1`}>
-                            There is no free backup slot. Changing software will delete all current server files. Beacon
-                            cannot restore those files if installation fails.
+                            There is no free backup slot. Changing software will delete all current server files.
+                            Without a backup, the panel cannot restore those files if installation fails.
                         </p>
                     </div>
                 ) : (
                     <p css={tw`mt-3 text-sm`}>
-                        Beacon will stop the server, create a full backup, and install the new software in an empty
-                        server folder. Existing game files stay in the backup. If installation fails, Beacon will try to
-                        restore the previous software and files.
+                        The panel will stop the server, create a full backup, and install the new software in an empty
+                        folder. If installation fails, the panel will try to restore the previous software and files
+                        from the backup.
                     </p>
                 )}
                 <label css={tw`block mt-4 text-sm`} htmlFor={'software-change-target'}>
@@ -170,7 +170,7 @@ export default () => {
                 </Select>
                 {target === 'tf2' && (
                     <p css={tw`mt-4 text-sm`}>
-                        Beacon may start Team Fortress 2 to finish downloading the game, then return the server to its
+                        The panel may start Team Fortress 2 to finish downloading the game, then restore the server’s
                         previous power state.
                     </p>
                 )}

@@ -145,20 +145,30 @@ export const getModVersions = async (
 export const getModPlan = async (
     server: string,
     version: string,
-    provider: ModProvider = 'curseforge'
+    provider: ModProvider = 'curseforge',
+    allowBetaDependencies = false,
+    installation?: number
 ): Promise<ModInstallPlan> => {
-    const { data } = await http.get(`${base(server)}/plan`, { params: { provider, version_id: version } });
+    const { data } = await http.get(`${base(server)}/plan`, {
+        params: {
+            provider,
+            version_id: version,
+            allow_beta_dependencies: Number(allowBetaDependencies),
+            installation_id: installation,
+        },
+    });
     return data.data;
 };
 
 export const installMod = async (
     server: string,
     version: string,
-    provider: ModProvider = 'curseforge'
+    provider: ModProvider = 'curseforge',
+    allowBetaDependencies = false
 ): Promise<ModOperation> => {
     const { data } = await http.post(
         `${base(server)}/install`,
-        { provider, version_id: version },
+        { provider, version_id: version, allow_beta_dependencies: allowBetaDependencies },
         { headers: mutationHeaders() }
     );
     return data.data;
@@ -168,11 +178,12 @@ export const updateMod = async (
     server: string,
     installation: number,
     version: string,
-    provider: ModProvider = 'curseforge'
+    provider: ModProvider = 'curseforge',
+    allowBetaDependencies = false
 ): Promise<ModOperation> => {
     const { data } = await http.post(
         `${base(server)}/installations/${installation}/update`,
-        { provider, version_id: version },
+        { provider, version_id: version, allow_beta_dependencies: allowBetaDependencies },
         { headers: mutationHeaders() }
     );
     return data.data;

@@ -57,7 +57,7 @@ class CurseForgeModProvider implements ContentProvider
             }
             $projects[] = ['id' => $this->id($project['id'] ?? null), 'slug' => $project['slug'] ?? null,
                 'title' => $this->string($project, 'name'), 'description' => $this->string($project, 'summary'),
-                'author' => (string) data_get($project, 'authors.0.name', ''), 'icon_url' => $this->image(data_get($project, 'logo.thumbnailUrl')),
+                'author' => (string) data_get($project, 'authors.0.name', ''), 'icon_url' => $this->imageUrl(data_get($project, 'logo.thumbnailUrl')),
                 'downloads' => max(0, (int) ($project['downloadCount'] ?? 0)), 'server_side' => 'unknown'];
         }
 
@@ -199,7 +199,7 @@ class CurseForgeModProvider implements ContentProvider
         }
 
         return ['id' => $projectId . ':' . $this->id($file['id'] ?? null), 'project_id' => $projectId,
-            'project_name' => $this->string($project, 'name'), 'project_type' => static::PROJECT_TYPE, 'icon_url' => $this->image(data_get($project, 'logo.thumbnailUrl')),
+            'project_name' => $this->string($project, 'name'), 'project_type' => static::PROJECT_TYPE, 'icon_url' => $this->imageUrl(data_get($project, 'logo.thumbnailUrl')),
             'server_side' => 'unknown', 'name' => $this->string($file, 'displayName'), 'version_number' => $filename,
             'version_type' => match ($file['releaseType'] ?? null) {
                 1 => 'release', 2 => 'beta', 3 => 'alpha', default => throw new ProviderResponseException('CurseForge returned an invalid release type.'),
@@ -299,7 +299,7 @@ class CurseForgeModProvider implements ContentProvider
         return $options;
     }
 
-    private function image(mixed $url): ?string
+    public function imageUrl(mixed $url): ?string
     {
         $parts = is_string($url) ? parse_url($url) : false;
 

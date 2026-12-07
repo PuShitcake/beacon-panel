@@ -156,8 +156,8 @@ const MinecraftServicesContainer = () => {
                         <div css={tw`flex items-start border-l-4 border-cyan-500 p-3 mb-5`}>
                             <FontAwesomeIcon icon={faNetworkWired} css={tw`text-cyan-300 mt-1 mr-3`} />
                             <p css={tw`text-xs text-neutral-200`}>
-                                Beacon manages dedicated ports and safely stops and restarts the server when these
-                                settings change.
+                                The panel manages dedicated ports and stops and restarts the server when needed to apply
+                                these settings.
                             </p>
                         </div>
 
@@ -303,10 +303,10 @@ const MinecraftServicesContainer = () => {
                         <h2 css={tw`text-xl text-neutral-100 mb-3`}>{actionLabel(pending.action, pending.service)}?</h2>
                         <p css={tw`text-sm text-neutral-300`}>
                             {pending.action === 'disable'
-                                ? `Beacon will stop the server if needed, disable ${pending.service.toUpperCase()}, release only its managed port, and restore the previous power state.`
+                                ? `The panel will stop the server if needed, disable ${pending.service.toUpperCase()}, release the port assigned to that service, and restore the previous power state.`
                                 : pending.action === 'rotate'
-                                ? 'Beacon will generate a new secure RCON password. Existing RCON clients will stop working.'
-                                : `Beacon will reserve a port, enable ${pending.service.toUpperCase()}, and restore the previous power state.`}
+                                ? 'The panel will generate a new RCON password. Existing RCON clients will need the new password to reconnect.'
+                                : `The panel will reserve a port, enable ${pending.service.toUpperCase()}, and restore the previous power state.`}
                         </p>
                         <div css={tw`flex justify-end gap-3 mt-6`}>
                             <Button type={'button'} color={'grey'} onClick={() => setPending(null)} disabled={working}>

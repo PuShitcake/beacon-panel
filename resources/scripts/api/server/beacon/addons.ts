@@ -32,6 +32,8 @@ export interface AddonOperation {
 export interface AddonContext {
     enabled: boolean;
     ready: boolean;
+    can_browse: boolean;
+    runtime_verification_required: boolean;
     unavailable_reason: string | null;
     version: string | null;
     worlds: string[];
@@ -43,18 +45,28 @@ export interface AddonProject {
     id: string;
     title: string;
     description: string;
+    icon_url: string | null;
     downloads: number;
 }
 export interface AddonVersion {
     id: string;
     name: string;
+    version_type: 'release' | 'beta' | 'alpha' | 'unknown';
     game_versions: string[];
 }
 
 const base = (server: string) => `/api/client/servers/${server}/beacon/addons`;
 const metadata = () => ({ 'X-Correlation-ID': uuid(), 'Idempotency-Key': uuid() });
-export const addonContext = (server: string): Promise<AddonContext> =>
-    retryPluginRead(async () => (await http.get(`${base(server)}/context`, { timeout: 120000 })).data.data);
+export const addonContext = (server: string, verifyRuntime = false): Promise<AddonContext> =>
+    retryPluginRead(
+        async () =>
+            (
+                await http.get(`${base(server)}/context`, {
+                    params: verifyRuntime ? { verify_runtime: 1 } : undefined,
+                    timeout: 120000,
+                })
+            ).data.data
+    );
 export const addonSearch = async (
     server: string,
     query: string,

@@ -152,7 +152,7 @@ class HangarPluginProvider implements ContentProvider
         return ['id' => $this->id($project['id']) . ':' . $this->id($version['id']) . ($loader === 'velocity' ? ':velocity' : ''), 'project_id' => $this->id($project['id']),
             'project_name' => $this->string($project, 'name'), 'project_type' => 'plugin', 'icon_url' => $this->image($project['avatarUrl'] ?? null),
             'server_side' => 'required', 'name' => $this->string($version, 'name'), 'version_number' => $this->string($version, 'name'),
-            'version_type' => strtolower((string) data_get($version, 'channel.name')) === 'release' ? 'release' : 'beta',
+            'version_type' => strtolower(trim((string) data_get($version, 'channel.name'))),
             'published_at' => $this->string($version, 'createdAt'), 'game_versions' => $games, 'loaders' => [$loader], 'dependencies' => $dependencies,
             'review_state' => $version['reviewState'],
             'file' => ['url' => $this->downloadUrl($this->string($file, 'downloadUrl')), 'filename' => $filename,

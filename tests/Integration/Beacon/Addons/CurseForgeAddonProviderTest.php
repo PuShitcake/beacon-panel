@@ -27,16 +27,22 @@ class CurseForgeAddonProviderTest extends TestCase
 
     private function file(array $changes = []): array
     {
-        return array_replace(['id' => 456, 'modId' => 123, 'isAvailable' => true, 'fileStatus' => 4, 'fileName' => 'fixture.mcaddon', 'fileLength' => 7,
+        return array_replace(['id' => 456, 'modId' => 123, 'isAvailable' => true, 'fileStatus' => 4, 'releaseType' => 1, 'fileName' => 'fixture.mcaddon', 'fileLength' => 7,
             'gameVersions' => ['1.21.0'], 'fileDate' => '2026-01-01', 'downloadUrl' => 'https://edge.forgecdn.net/files/1/2/fixture.mcaddon',
             'hashes' => [['algo' => 1, 'value' => hash('sha1', 'fixture')]]], $changes);
     }
 
     public function testSearchUsesBedrockGameAndAddonClassOnly(): void
     {
-        Http::fake(['api.curseforge.com/v1/mods/search*' => Http::response(['data' => [$this->project(), $this->project(['gameId' => 432])], 'pagination' => ['totalCount' => 2]])]);
+        $thumbnail = 'https://media.forgecdn.net/fixture.png';
+        Http::fake(['api.curseforge.com/v1/mods/search*' => Http::response(['data' => [
+            $this->project(['logo' => ['thumbnailUrl' => $thumbnail]]),
+            $this->project(['id' => 124, 'logo' => ['thumbnailUrl' => 'https://example.invalid/unapproved.png']]),
+            $this->project(['gameId' => 432]),
+        ], 'pagination' => ['totalCount' => 3]])]);
         $result = app(CurseForgeAddonProvider::class)->search('', 0);
-        $this->assertSame(['123'], array_column($result['projects'], 'id'));
+        $this->assertSame(['123', '124'], array_column($result['projects'], 'id'));
+        $this->assertSame([$thumbnail, null], array_column($result['projects'], 'icon_url'));
         Http::assertSent(fn ($r) => $r['gameId'] === 78022 && $r['classId'] === 4984 && !isset($r['modLoaderType']));
     }
 
@@ -61,6 +67,22 @@ class CurseForgeAddonProviderTest extends TestCase
         Http::fake(['api.curseforge.com/v1/mods/123' => Http::response(['data' => $this->project(['allowModDistribution' => false])])]);
         $this->expectException(ProviderResponseException::class);
         app(CurseForgeAddonProvider::class)->selected('123:456');
+    }
+
+    public function testVersionListIncludesChannelsForVerifiableFiles(): void
+    {
+        Http::fake([
+            'api.curseforge.com/v1/mods/123' => Http::response(['data' => $this->project()]),
+            'api.curseforge.com/v1/mods/123/files?*' => Http::response(['data' => [
+                $this->file(),
+                $this->file(['id' => 457, 'releaseType' => 2]),
+                $this->file(['id' => 458, 'releaseType' => 3]),
+                $this->file(['id' => 459, 'releaseType' => 2, 'hashes' => []]),
+            ]]),
+        ]);
+        $versions = app(CurseForgeAddonProvider::class)->versions('123');
+        $this->assertSame(['123:456' => 'release', '123:457' => 'beta', '123:458' => 'alpha'], array_column($versions, 'version_type', 'id'));
+        $this->assertArrayNotHasKey('url', $versions[1]);
     }
 
     public function testLargeReleasesAreListedAndSelectedWithRequiredChecksums(): void

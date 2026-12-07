@@ -23,6 +23,8 @@ class BeaconPluginRequest extends ClientApiRequest
             'provider' => ['sometimes', 'string', Rule::in(['curseforge', 'modrinth', 'hangar'])],
             'category' => ['sometimes', 'nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/D'],
             'version_id' => 'sometimes|string|max:64',
+            'allow_beta_dependencies' => 'sometimes|boolean',
+            'installation_id' => 'sometimes|integer|min:1',
             'offset' => 'sometimes|integer|min:0|max:10000',
         ];
     }

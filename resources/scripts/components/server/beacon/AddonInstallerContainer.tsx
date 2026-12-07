@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import tw from 'twin.macro';
 import { ServerContext } from '@/state/server';
+import { httpErrorToHuman } from '@/api/http';
+import { preferredContentVersion, visibleContentVersions } from '@/api/server/beacon/contentVersionChannels';
 import useFlash from '@/plugins/useFlash';
 import FlashMessageRender from '@/components/FlashMessageRender';
 import ServerContentBlock from '@/components/elements/ServerContentBlock';
@@ -32,6 +34,7 @@ const AddonInstallerContainer = () => {
     const { clearFlashes, clearAndAddHttpError, addFlash } = useFlash();
     const [context, setContext] = useState<AddonContext>();
     const [loading, setLoading] = useState(true);
+    const [verifyingRuntime, setVerifyingRuntime] = useState(false);
     const [working, setWorking] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [refreshRequired, setRefreshRequired] = useState(false);
@@ -41,21 +44,24 @@ const AddonInstallerContainer = () => {
     const [offset, setOffset] = useState(0);
     const [total, setTotal] = useState(0);
     const [world, setWorld] = useState('');
+    const [catalogProject, setCatalogProject] = useState<AddonProject>();
     const [versions, setVersions] = useState<AddonVersion[]>([]);
     const [version, setVersion] = useState('');
     const [preview, setPreview] = useState<AddonPreview>();
     const [acknowledge, setAcknowledge] = useState(false);
     const [modal, setModal] = useState(false);
-    const [notice, setNotice] = useState('');
+    const [modalError, setModalError] = useState<string>();
+    const [hideBeta, setHideBeta] = useState(false);
     const [active, setActive] = useState<AddonOperation | null>(null);
     const [remove, setRemove] = useState<AddonInstallation | null>(null);
     const generation = useRef(0);
     const busy =
         working || refreshing || refreshRequired || (!!active && ['pending', 'running'].includes(active.status));
     const key = 'beacon-addons';
+    const visibleVersions = visibleContentVersions(versions, !hideBeta);
 
-    const reload = async (token = generation.current) => {
-        const next = await addonContext(server.uuid);
+    const reload = async (token = generation.current, verifyRuntime = false) => {
+        const next = await addonContext(server.uuid, verifyRuntime);
         if (token !== generation.current) return;
         setContext(next);
         setActive(next.active_operation);
@@ -63,10 +69,19 @@ const AddonInstallerContainer = () => {
         setRefreshRequired(false);
         return next;
     };
+    const verifyRuntime = async (token: number) => {
+        setVerifyingRuntime(true);
+        try {
+            await reload(token, true);
+        } catch (error) {
+            if (token === generation.current) clearAndAddHttpError({ key, error });
+        } finally {
+            if (token === generation.current) setVerifyingRuntime(false);
+        }
+    };
     const search = async (page = 0, token = generation.current) => {
         setWorking(true);
         clearFlashes(key);
-        setNotice('');
         try {
             const result = await addonSearch(server.uuid, query.trim(), page);
             if (token !== generation.current) return;
@@ -82,10 +97,15 @@ const AddonInstallerContainer = () => {
     useEffect(() => {
         const token = ++generation.current;
         setLoading(true);
+        setVerifyingRuntime(false);
+        setWorking(false);
         setRefreshing(false);
+        setModal(false);
+        setPreview(undefined);
         reload(token)
             .then((next) => {
-                if (next?.ready && next.curseforge_available) void search(0, token);
+                if (next?.can_browse && next.curseforge_available) void search(0, token);
+                if (next?.runtime_verification_required) void verifyRuntime(token);
             })
             .catch((error) => {
                 if (token === generation.current) clearAndAddHttpError({ key, error });
@@ -143,34 +163,48 @@ const AddonInstallerContainer = () => {
 
     const choose = async (project: AddonProject) => {
         const token = generation.current;
+        setCatalogProject(project);
         setWorking(true);
         setPreview(undefined);
         setVersion('');
         setVersions([]);
-        setNotice('');
+        setHideBeta(false);
+        setModalError(undefined);
+        setAcknowledge(false);
+        setModal(true);
         clearFlashes(key);
         try {
             const listed = await addonVersions(server.uuid, project.id);
             if (token !== generation.current) return;
-            if (!listed.length) {
-                setNotice('No supported release with a verifiable archive is available for this add-on.');
-                return;
-            }
             setVersions(listed);
-            setVersion(listed[0].id);
-            setAcknowledge(false);
-            setModal(true);
+            setVersion(preferredContentVersion(listed)?.id ?? '');
         } catch (error) {
-            if (token === generation.current) clearAndAddHttpError({ key, error });
+            if (token === generation.current) setModalError(httpErrorToHuman(error));
         } finally {
             if (token === generation.current) setWorking(false);
         }
     };
+
+    const selectVersion = (id: string) => {
+        setVersion(id);
+        setPreview(undefined);
+        setAcknowledge(false);
+        setModalError(undefined);
+    };
+
+    const toggleHideBeta = (checked: boolean) => {
+        setHideBeta(checked);
+        const available = visibleContentVersions(versions, !checked);
+        if (!available.some((item) => item.id === version)) selectVersion(available[0]?.id ?? '');
+    };
+
     const inspect = async (selection: File | string) => {
         const token = generation.current;
+        if (typeof selection !== 'string') setCatalogProject(undefined);
         setWorking(true);
         setPreview(undefined);
         setAcknowledge(false);
+        setModalError(undefined);
         clearFlashes(key);
         try {
             const result = await addonPreview(server.uuid, selection);
@@ -179,15 +213,18 @@ const AddonInstallerContainer = () => {
                 setModal(true);
             }
         } catch (error) {
-            if (token === generation.current) clearAndAddHttpError({ key, error });
+            if (token !== generation.current) return;
+            if (typeof selection === 'string') setModalError(httpErrorToHuman(error));
+            else clearAndAddHttpError({ key, error });
         } finally {
             if (token === generation.current) setWorking(false);
         }
     };
     const mutate = async (installation?: AddonInstallation) => {
-        if (busy || (!installation && (!preview || !world || !acknowledge))) return;
+        if (busy || !context?.ready || (!installation && (!preview || !world || !acknowledge))) return;
         setWorking(true);
         setRemove(null);
+        setModalError(undefined);
         clearFlashes(key);
         try {
             const result = installation
@@ -197,27 +234,32 @@ const AddonInstallerContainer = () => {
             setModal(false);
             setPreview(undefined);
         } catch (error) {
-            clearAndAddHttpError({ key, error });
+            if (installation) clearAndAddHttpError({ key, error });
+            else setModalError(httpErrorToHuman(error));
         } finally {
             setWorking(false);
         }
     };
     const refresh = async () => {
+        const token = generation.current;
         setWorking(true);
         clearFlashes(key);
+        let next: AddonContext | undefined;
         try {
-            await reload();
+            next = await reload(token);
         } catch (error) {
-            clearAndAddHttpError({ key, error });
+            if (token === generation.current) clearAndAddHttpError({ key, error });
         } finally {
-            setWorking(false);
+            if (token === generation.current) setWorking(false);
         }
+        if (next?.can_browse && next.curseforge_available && !context?.can_browse) void search(0, token);
+        if (next?.runtime_verification_required) void verifyRuntime(token);
     };
     if (loading) return <Spinner size={'large'} centered />;
     return (
         <ServerContentBlock title={'Add-ons Installer'}>
             <FlashMessageRender byKey={key} css={tw`mb-4`} />
-            {!context?.ready ? (
+            {!context?.can_browse ? (
                 <ContentBox title={'Add-ons Installer'}>
                     <p css={tw`text-sm text-neutral-300 mb-4`}>
                         {context?.unavailable_reason || 'Unable to load Bedrock add-on details.'}
@@ -230,9 +272,31 @@ const AddonInstallerContainer = () => {
                 <div css={tw`space-y-6`}>
                     <ContentBox title={'Bedrock add-ons'}>
                         <p css={tw`text-sm text-neutral-300`}>
-                            Bedrock {context.version}. Install behavior/resource packs into an existing world. Java mods
-                            and Marketplace purchases are not supported.
+                            {context.version ? `Bedrock ${context.version}. ` : ''}
+                            Install behavior/resource packs into an existing world. Java mods and Marketplace purchases
+                            are not supported.
                         </p>
+                        {verifyingRuntime ? (
+                            <div role={'status'} css={tw`flex items-center gap-3 mt-4 text-sm text-neutral-200`}>
+                                <Spinner size={'small'} />
+                                <p>
+                                    Calculating the Bedrock server SHA-256 for the first time. Future visits reuse the
+                                    result while the server binary stays the same.
+                                </p>
+                            </div>
+                        ) : (
+                            !context.ready && (
+                                <div css={tw`mt-4`}>
+                                    <p css={tw`text-sm text-neutral-300 mb-3`}>
+                                        {context.unavailable_reason ||
+                                            'Verify the Bedrock version before installing add-ons.'}
+                                    </p>
+                                    <Button type={'button'} onClick={refresh} disabled={busy}>
+                                        Refresh
+                                    </Button>
+                                </div>
+                            )
+                        )}
                         <p css={tw`text-xs text-neutral-400 mt-2`}>
                             Experimental Features are never enabled automatically. Back up your world and check the
                             author&apos;s version and Script API requirements.
@@ -267,7 +331,7 @@ const AddonInstallerContainer = () => {
                     <ContentBox title={'Installed add-ons'} showLoadingOverlay={refreshing}>
                         {refreshing && <p css={tw`text-sm text-neutral-300`}>Refreshing installed add-ons...</p>}
                         {!refreshing && !context.installations.length && (
-                            <p css={tw`text-sm text-neutral-300`}>No Beacon-managed add-ons are installed.</p>
+                            <p css={tw`text-sm text-neutral-300`}>No add-ons installed through this panel.</p>
                         )}
                         {context.installations.map((item) => (
                             <div
@@ -286,7 +350,7 @@ const AddonInstallerContainer = () => {
                                     type={'button'}
                                     size={'xsmall'}
                                     color={'red'}
-                                    disabled={busy}
+                                    disabled={busy || !context.ready}
                                     onClick={() => setRemove(item)}
                                 >
                                     Uninstall
@@ -303,13 +367,11 @@ const AddonInstallerContainer = () => {
                                 setProvider(event.currentTarget.value);
                                 setPreview(undefined);
                                 setVersions([]);
-                                setNotice('');
                             }}
                         >
                             <option value={'curseforge'}>CurseForge</option>
                             <option value={'upload'}>Upload archive</option>
                         </Select>
-                        {notice && <p css={tw`text-sm text-neutral-300 mt-4`}>{notice}</p>}
                         {provider === 'upload' ? (
                             <div css={tw`mt-4`}>
                                 <label css={tw`block text-sm text-neutral-300 mb-2`}>
@@ -354,11 +416,23 @@ const AddonInstallerContainer = () => {
                                             key={project.id}
                                             disabled={busy}
                                             onClick={() => void choose(project)}
-                                            css={tw`text-left bg-neutral-700 hover:bg-neutral-600 rounded p-3 min-w-0`}
+                                            css={tw`flex items-start gap-3 text-left bg-neutral-700 hover:bg-neutral-600 rounded p-3 min-w-0`}
                                         >
-                                            <span css={tw`block text-sm text-neutral-100`}>{project.title}</span>
-                                            <span css={tw`block text-xs text-neutral-400 mt-1 line-clamp-2`}>
-                                                {project.description}
+                                            {project.icon_url && (
+                                                <img
+                                                    src={project.icon_url}
+                                                    alt={''}
+                                                    loading={'lazy'}
+                                                    decoding={'async'}
+                                                    referrerPolicy={'no-referrer'}
+                                                    css={tw`w-12 h-12 rounded object-cover flex-none`}
+                                                />
+                                            )}
+                                            <span css={tw`min-w-0`}>
+                                                <span css={tw`block text-sm text-neutral-100`}>{project.title}</span>
+                                                <span css={tw`block text-xs text-neutral-400 mt-1 line-clamp-2`}>
+                                                    {project.description}
+                                                </span>
                                             </span>
                                         </button>
                                     ))}
@@ -398,24 +472,32 @@ const AddonInstallerContainer = () => {
                 }}
                 showSpinnerOverlay={working}
             >
-                <h2 css={tw`text-xl font-medium text-neutral-100 mb-3`}>Install Bedrock add-on</h2>
-                <FlashMessageRender byKey={key} css={tw`mb-4`} />
-                {!!versions.length && (
+                <h2 css={tw`text-xl font-medium text-neutral-100 mb-3`}>
+                    Install {catalogProject?.title || 'Bedrock add-on'}
+                </h2>
+                {catalogProject && (
                     <>
+                        <label css={tw`flex items-center gap-2 text-sm text-neutral-100 mb-3`}>
+                            <Input
+                                type={'checkbox'}
+                                checked={hideBeta}
+                                disabled={working || versions.length === 0}
+                                onChange={(event) => toggleHideBeta(event.currentTarget.checked)}
+                            />
+                            Hide beta
+                        </label>
                         <Select
                             aria-label={'Add-on version'}
-                            disabled={working}
+                            disabled={working || visibleVersions.length === 0}
                             value={version}
-                            onChange={(event) => {
-                                setVersion(event.currentTarget.value);
-                                setPreview(undefined);
-                                setAcknowledge(false);
-                            }}
+                            onChange={(event) => selectVersion(event.currentTarget.value)}
                         >
-                            {versions.map((item, index) => (
+                            {visibleVersions.length === 0 && <option value={''}>No version available</option>}
+                            {visibleVersions.map((item, index) => (
                                 <option key={item.id} value={item.id}>
                                     {index === 0 ? 'Latest listed – ' : ''}
                                     {item.name}
+                                    {item.version_type === 'beta' ? ' [Beta]' : ''}
                                 </option>
                             ))}
                         </Select>
@@ -428,6 +510,18 @@ const AddonInstallerContainer = () => {
                             Inspect archive
                         </Button>
                     </>
+                )}
+                {modalError && (
+                    <p role={'alert'} css={tw`mt-3 rounded bg-red-900 p-3 text-sm text-red-100`}>
+                        {modalError}
+                    </p>
+                )}
+                {catalogProject && !working && !modalError && visibleVersions.length === 0 && (
+                    <p role={'status'} css={tw`mt-3 text-sm text-neutral-300`}>
+                        {hideBeta && versions.some((item) => item.version_type === 'beta')
+                            ? 'Only beta versions are listed. Uncheck Hide beta to see them.'
+                            : 'No supported version with a verifiable archive is available for this add-on.'}
+                    </p>
                 )}
                 {preview && (
                     <div css={tw`mt-4 space-y-3`}>
@@ -459,9 +553,9 @@ const AddonInstallerContainer = () => {
                             </Select>
                         </label>
                         <p css={tw`text-xs text-yellow-200`}>
-                            Beacon will stop the server if needed, create a full safety backup and restart it only if it
-                            was running. Experimental Features are not enabled. A successful install does not guarantee
-                            the add-on will load or work in gameplay.
+                            The installer will stop the server if needed, create a full safety backup, and restart it
+                            only if it was running. Experimental Features stay as configured. Check the author&apos;s
+                            requirements before installing.
                         </p>
                         <label css={tw`flex gap-2 items-start text-sm text-neutral-300`}>
                             <input
@@ -483,7 +577,7 @@ const AddonInstallerContainer = () => {
                     </Button>
                     <Button
                         type={'button'}
-                        disabled={busy || !preview || !world || !acknowledge}
+                        disabled={busy || !context?.ready || !preview || !world || !acknowledge}
                         onClick={() => void mutate()}
                     >
                         Install add-on

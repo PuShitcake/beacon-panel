@@ -18,10 +18,12 @@ describe('plugin platform identity', () => {
     });
 
     it('distinguishes candidate files and platform declarations from exact proxy-version support', () => {
-        expect(velocityProviderNotice('velocity', 'curseforge')).toContain('results are candidates');
-        expect(velocityProviderNotice('velocity', 'modrinth')).toContain('Velocity-tagged');
-        expect(velocityProviderNotice('velocity', 'modrinth')).toContain('not JAR inspection');
-        expect(velocityProviderNotice('velocity', 'curseforge')).toContain('does not inspect the JAR');
+        expect(velocityProviderNotice('velocity', 'curseforge')).toBe(
+            "CurseForge results may include releases for other platforms. Choose a Velocity build and check the author's requirements."
+        );
+        expect(velocityProviderNotice('velocity', 'modrinth')).toBe(
+            "The installer uses provider tags to list Velocity releases. Check the author's requirements for your Velocity version."
+        );
         expect(velocityProviderNotice('velocity', 'hangar')).toBeNull();
         expect(velocityProviderNotice('paper', 'curseforge')).toBeNull();
     });

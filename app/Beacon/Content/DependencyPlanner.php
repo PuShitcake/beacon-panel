@@ -18,14 +18,14 @@ class DependencyPlanner
     {
     }
 
-    public function handle(string $versionId, string $gameVersion, string $loader, string $projectType, string $providerKey = 'modrinth', ?ContentProvider $provider = null): array
+    public function handle(string $versionId, string $gameVersion, string $loader, string $projectType, string $providerKey = 'modrinth', ?ContentProvider $provider = null, bool $allowBetaDependencies = false): array
     {
         $this->planned = [];
         $this->optional = [];
         $this->incompatible = [];
         $this->totalBytes = 0;
         $this->activeProvider = $provider ?? $this->provider;
-        $this->visit($versionId, $gameVersion, $loader, $projectType, 0);
+        $this->visit($versionId, $gameVersion, $loader, $projectType, 0, $allowBetaDependencies);
 
         return [
             'provider' => $providerKey,
@@ -39,7 +39,7 @@ class DependencyPlanner
         ];
     }
 
-    private function visit(string $versionId, string $gameVersion, string $loader, string $projectType, int $depth): void
+    private function visit(string $versionId, string $gameVersion, string $loader, string $projectType, int $depth, bool $allowBetaDependencies): void
     {
         if ($depth > config('beacon.content.max_dependency_depth')) {
             throw new ConflictHttpException('The dependency graph exceeds the configured depth limit.');
@@ -112,18 +112,19 @@ class DependencyPlanner
                     throw new ProviderResponseException('A required dependency has no project or version identifier.');
                 }
 
-                $versions = $this->activeProvider->versions($projectId, $gameVersion, $loader);
-                $selectedVersion = collect($versions)->first(
-                    fn (array $version) => ($version['version_type'] ?? null) === 'release'
-                        && is_string($version['id'] ?? null)
-                );
-                $dependencyVersion = is_array($selectedVersion) ? $selectedVersion['id'] : null;
-                if (!is_string($dependencyVersion)) {
-                    throw new ConflictHttpException('No stable compatible version exists for a required dependency.');
+                $versions = collect($this->activeProvider->versions($projectId, $gameVersion, $loader))
+                    ->filter(fn (array $version) => is_string($version['id'] ?? null) && $version['id'] !== '');
+                $selectedVersion = $versions->first(fn (array $version) => ($version['version_type'] ?? null) === 'release');
+                if ($selectedVersion === null && $allowBetaDependencies) {
+                    $selectedVersion = $versions->first(fn (array $version) => ($version['version_type'] ?? null) === 'beta');
                 }
+                $missingDependencyMessage = $allowBetaDependencies
+                    ? 'No compatible release or beta version exists for a required dependency.'
+                    : 'No stable compatible version exists for a required dependency.';
+                $dependencyVersion = $selectedVersion['id'] ?? throw new ConflictHttpException($missingDependencyMessage);
             }
 
-            $this->visit($dependencyVersion, $gameVersion, $loader, $projectType, $depth + 1);
+            $this->visit($dependencyVersion, $gameVersion, $loader, $projectType, $depth + 1, $allowBetaDependencies);
         }
     }
 }

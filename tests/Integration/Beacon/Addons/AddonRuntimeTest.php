@@ -41,11 +41,17 @@ class AddonRuntimeTest extends TestCase
         Cache::setDefaultDriver('array');
         Cache::flush();
         $binary = "\x7fELF\x02\x01" . str_repeat('a', 58);
+        $entry = ['name' => 'bedrock_server', 'file' => true, 'symlink' => false, 'size' => 64,
+            'created' => '2026-12-07T00:00:00+07:00', 'modified' => '2026-12-07T00:00:00+07:00'];
+        $reads = 0;
         $files = \Mockery::mock(DaemonFileRepository::class);
         $files->allows('setServer')->andReturnSelf();
-        $files->allows('getDirectory')->andReturn([['name' => 'bedrock_server', 'file' => true, 'symlink' => false, 'size' => 64]]);
+        $files->allows('getDirectory')->andReturnUsing(function () use (&$entry) { return [$entry]; });
         $reader = \Mockery::mock(VanillaFileReader::class);
-        $reader->allows('consume')->andReturnUsing(function ($server, $path, $limit, $callback) use (&$binary) { $callback($binary); });
+        $reader->allows('consume')->andReturnUsing(function ($server, $path, $limit, $callback) use (&$binary, &$reads) {
+            ++$reads;
+            $callback($binary);
+        });
         $runtime = new class ($files, $reader) extends AddonRuntime {
             public int $probes = 0;
             public ?string $answer = '1.21.100';
@@ -71,13 +77,25 @@ class AddonRuntimeTest extends TestCase
         $relation = \Mockery::mock(\Illuminate\Database\Eloquent\Relations\HasMany::class);
         $relation->allows('get')->andReturn(collect());
         $server->allows('variables')->andReturn($relation);
-        $first = $runtime->resolve($server);
+        $this->assertNull($runtime->cachedForBrowse($server));
+        $this->assertSame(0, $reads);
+        $first = $runtime->verifyForBrowse($server);
+        $this->assertSame($first, $runtime->cachedForBrowse($server));
+        $this->assertSame($first, $runtime->verifyForBrowse($server));
+        $this->assertSame(1, $reads);
+        $server->installed_at = '2026-12-07 01:00:00';
+        $this->assertNull($runtime->cachedForBrowse($server));
+        $server->installed_at = null;
+        $entry['modified'] = '2026-12-07T01:00:00+07:00';
+        $this->assertNull($runtime->cachedForBrowse($server));
         $this->assertSame($first, $runtime->resolve($server));
+        $this->assertSame(2, $reads);
         $this->assertSame(1, $runtime->probes);
         $runtime->answer = null;
         Cache::flush();
         $this->assertSame($first, $runtime->resolve($server, $first));
         $binary = "\x7fELF\x02\x01" . str_repeat('b', 58);
+        $this->assertSame($first, $runtime->cachedForBrowse($server));
         $this->expectException(ConflictHttpException::class);
         $runtime->resolve($server);
     }

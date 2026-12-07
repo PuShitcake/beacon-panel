@@ -30,7 +30,9 @@ class CurseForgeAddonProvider
         foreach ($result['data'] ?? [] as $project) {
             if ($this->projectAvailable($project)) {
                 $projects[] = ['id' => (string) $project['id'], 'title' => (string) $project['name'],
-                    'description' => (string) ($project['summary'] ?? ''), 'downloads' => max(0, (int) ($project['downloadCount'] ?? 0))];
+                    'description' => (string) ($project['summary'] ?? ''),
+                    'icon_url' => $this->downloads->imageUrl(data_get($project, 'logo.thumbnailUrl')),
+                    'downloads' => max(0, (int) ($project['downloadCount'] ?? 0))];
             }
         }
 
@@ -139,6 +141,9 @@ class CurseForgeAddonProvider
         }
 
         return ['id' => $project . ':' . $file['id'], 'name' => (string) ($file['displayName'] ?? $file['fileName']),
+            'version_type' => match ($file['releaseType'] ?? null) {
+                1 => 'release', 2 => 'beta', 3 => 'alpha', default => 'unknown',
+            },
             'game_versions' => array_values(array_filter($file['gameVersions'], 'is_string')), 'published_at' => $file['fileDate'],
             'url' => $file['downloadUrl'], 'size' => $file['fileLength'], 'sha1' => strtolower($hashes[0]['value'])];
     }

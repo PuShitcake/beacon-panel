@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useHistory, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import tw from 'twin.macro';
 import { ServerContext } from '@/state/server';
+import { httpErrorToHuman } from '@/api/http';
+import { preferredContentVersion, visibleContentVersions } from '@/api/server/beacon/contentVersionChannels';
 import useFlash from '@/plugins/useFlash';
 import FlashMessageRender from '@/components/FlashMessageRender';
 import ServerContentBlock from '@/components/elements/ServerContentBlock';
@@ -57,7 +59,6 @@ const retryablePollError = (error: unknown) => {
 
 const PluginInstallerContainer = () => {
     const location = useLocation();
-    const routerHistory = useHistory();
     const server = ServerContext.useStoreState((state) => state.server.data!);
     const serverStatus = ServerContext.useStoreState((state) => state.status.value);
     const { clearFlashes, clearAndAddHttpError, addFlash } = useFlash();
@@ -84,12 +85,16 @@ const PluginInstallerContainer = () => {
     const [editing, setEditing] = useState<PluginInstallation>();
     const [modalVisible, setModalVisible] = useState(false);
     const [velocirconSetup, setVelocirconSetup] = useState(false);
-    const [versionNotice, setVersionNotice] = useState<{ title: string; message: string }>();
+    const [versionNotice, setVersionNotice] = useState<string>();
+    const [modalError, setModalError] = useState<string>();
+    const [hideBeta, setHideBeta] = useState(false);
     const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
     const [active, setActive] = useState<PluginOperation | null>(null);
     const [loading, setLoading] = useState(true);
     const [working, setWorking] = useState(false);
     const [refreshRequired, setRefreshRequired] = useState(false);
+    const allowBetaDependencies = !hideBeta && !velocirconSetup;
+    const visibleVersions = velocirconSetup ? versions : visibleContentVersions(versions, !hideBeta);
     const operationInProgress = active?.status === 'pending' || active?.status === 'running';
     const mutationBlocked = working || refreshRequired || operationInProgress;
     const fileInventory = useContentFileInventory(
@@ -265,95 +270,83 @@ const PluginInstallerContainer = () => {
         await finishOperation(operation, token);
     };
 
-    const loadPlan = async (selected: string, selectedProvider = modalProvider) => {
+    const loadPlan = async (
+        selected: string,
+        selectedProvider: PluginProvider,
+        beta: boolean,
+        installation?: number
+    ) => {
         const token = generation.current;
         setVersionId(selected);
         setPlan(undefined);
-        clearFlashes('beacon-plugins');
+        setModalError(undefined);
         if (!selected) return;
         setWorking(true);
         try {
-            const next = await getPluginPlan(server.uuid, selected, selectedProvider);
+            const next = await getPluginPlan(server.uuid, selected, selectedProvider, beta, installation);
             if (token === generation.current) setPlan(next);
         } catch (error) {
-            if (token === generation.current) clearAndAddHttpError({ key: 'beacon-plugins', error });
+            if (token === generation.current) setModalError(httpErrorToHuman(error));
         } finally {
             if (token === generation.current) setWorking(false);
         }
     };
 
-    const openInstall = async (project: PluginProject, requiredVersion?: string) => {
+    const openVersionPicker = async (
+        projectId: string,
+        selectedProvider: PluginProvider,
+        installation?: PluginInstallation,
+        requiredVersion?: string
+    ) => {
         const token = generation.current;
+        setEditing(installation);
+        setModalMode(installation ? 'update' : 'install');
+        setVelocirconSetup(requiredVersion !== undefined);
+        setModalProvider(selectedProvider);
         setWorking(true);
         setVersionNotice(undefined);
+        setModalError(undefined);
+        setHideBeta(false);
         setPlan(undefined);
         setVersionId('');
-        setModalVisible(false);
+        setVersions([]);
+        setModalVisible(true);
         clearFlashes('beacon-plugins');
         try {
-            const result = await getPluginVersionOptions(server.uuid, project.id, provider);
+            const result = await getPluginVersionOptions(server.uuid, projectId, selectedProvider);
             const available = requiredVersion
-                ? selectSetupVersions(result.versions, project.id, requiredVersion)
+                ? selectSetupVersions(result.versions, projectId, requiredVersion)
                 : result.versions;
             if (token !== generation.current) return;
-            if (available.length === 0) {
-                setVersionNotice({
-                    title: project.title,
-                    message: result.unavailableReason || 'No compatible version is available for this server.',
-                });
-                return;
-            }
-            setSelectedProject(project);
-            setEditing(undefined);
             setVersions(available);
-            setModalMode('install');
-            setVelocirconSetup(requiredVersion !== undefined);
-            setModalProvider(provider);
-            setModalVisible(true);
-            await loadPlan(available[0].id, provider);
+            setVersionNotice(result.unavailableReason || undefined);
+            const firstVersion = requiredVersion ? available[0] : preferredContentVersion(available);
+            if (firstVersion) await loadPlan(firstVersion.id, selectedProvider, !requiredVersion, installation?.id);
         } catch (error) {
-            if (token === generation.current) clearAndAddHttpError({ key: 'beacon-plugins', error });
+            if (token === generation.current) setModalError(httpErrorToHuman(error));
         } finally {
             if (token === generation.current) setWorking(false);
         }
     };
 
-    const openUpdate = async (installation: PluginInstallation) => {
-        const token = generation.current;
-        setWorking(true);
-        setVersionNotice(undefined);
-        setPlan(undefined);
-        setVersionId('');
-        setModalVisible(false);
-        clearFlashes('beacon-plugins');
-        try {
-            const result = await getPluginVersionOptions(server.uuid, installation.project_id, installation.provider);
-            const available = result.versions;
-            if (token !== generation.current) return;
-            if (available.length === 0) {
-                setVersionNotice({
-                    title: installation.project_name || installation.filename,
-                    message: result.unavailableReason || 'No compatible update is available for this server.',
-                });
-                return;
-            }
-            setSelectedProject(undefined);
-            setEditing(installation);
-            setVersions(available);
-            setModalMode('update');
-            setVelocirconSetup(false);
-            setModalProvider(installation.provider);
-            setModalVisible(true);
-            await loadPlan(available[0].id, installation.provider);
-        } catch (error) {
-            if (token === generation.current) clearAndAddHttpError({ key: 'beacon-plugins', error });
-        } finally {
-            if (token === generation.current) setWorking(false);
-        }
+    const openInstall = (project: PluginProject, requiredVersion?: string) => {
+        setSelectedProject(project);
+        return openVersionPicker(project.id, provider, undefined, requiredVersion);
+    };
+
+    const openUpdate = (installation: PluginInstallation) =>
+        openVersionPicker(installation.project_id, installation.provider, installation);
+
+    const toggleHideBeta = (checked: boolean) => {
+        setHideBeta(checked);
+        const available = visibleContentVersions(versions, !checked);
+        const selected = available.find((version) => version.id === versionId) ?? available[0];
+        void loadPlan(selected?.id ?? '', modalProvider, !checked, editing?.id);
     };
 
     useEffect(() => {
-        if (!isVelocirconSetup(location.state)) return;
+        const entry = window.history.state;
+        if (!isVelocirconSetup(location.state) || !isVelocirconSetup(entry?.state)) return;
         if (provider !== 'modrinth') {
             setProvider('modrinth');
             return;
@@ -362,9 +355,8 @@ const PluginInstallerContainer = () => {
         const attempt = `${server.uuid}:${location.key || location.pathname}`;
         if (setupAttempt.current === attempt) return;
         setupAttempt.current = attempt;
-        // TransitionRouter keys pages by pathname + search. Consume only route state so
-        // this preview is not unmounted while its read-only requests are still loading.
-        routerHistory.replace({ ...location, state: consumeVelocirconSetup(location.state) });
+        // Consume the browser entry without navigating away from the open setup flow.
+        window.history.replaceState({ ...entry, state: consumeVelocirconSetup(entry.state) }, '');
         if (!context.enabled || context.loader !== 'velocity' || !context.provider_available || mutationBlocked) {
             addFlash({
                 key: 'beacon-plugins',
@@ -422,16 +414,18 @@ const PluginInstallerContainer = () => {
     const submit = async () => {
         if (!versionId || !plan || mutationBlocked) return;
         setWorking(true);
-        clearFlashes('beacon-plugins');
+        setModalError(undefined);
+        let operation: PluginOperation | undefined;
         try {
-            const operation =
+            operation =
                 modalMode === 'update' && editing
-                    ? await updatePlugin(server.uuid, editing.id, versionId, editing.provider)
-                    : await installPlugin(server.uuid, versionId, modalProvider);
+                    ? await updatePlugin(server.uuid, editing.id, versionId, editing.provider, allowBetaDependencies)
+                    : await installPlugin(server.uuid, versionId, modalProvider, allowBetaDependencies);
             setModalVisible(false);
             await awaitOperation(operation);
         } catch (error) {
-            clearAndAddHttpError({ key: 'beacon-plugins', error });
+            if (operation) clearAndAddHttpError({ key: 'beacon-plugins', error });
+            else setModalError(httpErrorToHuman(error));
         } finally {
             setWorking(false);
         }
@@ -461,11 +455,6 @@ const PluginInstallerContainer = () => {
     return (
         <ServerContentBlock title={'Plugin Installer'}>
             <FlashMessageRender byKey={'beacon-plugins'} css={tw`mb-4`} />
-            {versionNotice && (
-                <ContentBox title={versionNotice.title} css={tw`mb-6`}>
-                    <p css={tw`text-sm text-neutral-300`}>{versionNotice.message}</p>
-                </ContentBox>
-            )}
             {refreshRequired && (
                 <ContentBox title={'Refresh required'} css={tw`mb-6`}>
                     <p css={tw`text-sm text-neutral-200 mb-3`}>
@@ -490,21 +479,61 @@ const PluginInstallerContainer = () => {
                         ? velocityProviderNotice(context.loader, modalProvider)
                         : `Only versions declared compatible with ${
                               context ? pluginRuntimeLabel(context) : 'this server'
-                          } are shown. If none are listed, no eligible release is available.`}
+                          } are shown.`}
                 </p>
-                <FlashMessageRender byKey={'beacon-plugins'} css={tw`mb-4`} />
-                <Select value={versionId} onChange={(event) => void loadPlan(event.currentTarget.value, modalProvider)}>
-                    {versions.map((item, index) => (
+                {!velocirconSetup && (
+                    <>
+                        <label css={tw`flex items-center gap-2 text-sm text-neutral-100`}>
+                            <Input
+                                type={'checkbox'}
+                                checked={hideBeta}
+                                disabled={working || versions.length === 0}
+                                onChange={(event) => toggleHideBeta(event.currentTarget.checked)}
+                                aria-describedby={'beacon-plugins-beta-description'}
+                            />
+                            Hide beta
+                        </label>
+                        <p id={'beacon-plugins-beta-description'} css={tw`text-xs text-neutral-300 mt-1 mb-3`}>
+                            Limits automatic dependency selection to release versions.
+                        </p>
+                    </>
+                )}
+                <Select
+                    aria-label={'Plugin version'}
+                    value={versionId}
+                    disabled={working || visibleVersions.length === 0}
+                    onChange={(event) =>
+                        void loadPlan(event.currentTarget.value, modalProvider, allowBetaDependencies, editing?.id)
+                    }
+                >
+                    {visibleVersions.length === 0 && <option value={''}>No version available</option>}
+                    {visibleVersions.map((item, index) => (
                         <option value={item.id} key={item.id}>
                             {index === 0
                                 ? context?.loader === 'velocity' && modalProvider !== 'hangar'
                                     ? 'Latest listed - '
                                     : 'Latest compatible - '
                                 : ''}
-                            {item.name} ({item.version_number}){item.review_state === 'reviewed' ? ' [Reviewed]' : ''}
+                            {item.name} ({item.version_number}){item.version_type === 'beta' ? ' [Beta]' : ''}
+                            {item.review_state === 'reviewed' ? ' [Reviewed]' : ''}
                         </option>
                     ))}
                 </Select>
+                {modalError && (
+                    <p role={'alert'} css={tw`mt-3 rounded bg-red-900 p-3 text-sm text-red-100`}>
+                        {modalError}
+                    </p>
+                )}
+                {!working && !modalError && visibleVersions.length === 0 && (
+                    <p role={'status'} css={tw`mt-3 text-sm text-neutral-300`}>
+                        {versionNotice ||
+                            (velocirconSetup
+                                ? 'The required Velocircon version is unavailable for this server.'
+                                : hideBeta && versions.some((version) => version.version_type === 'beta')
+                                ? 'Only compatible beta versions are available. Uncheck Hide beta to see them.'
+                                : 'No compatible version is available for this server.')}
+                    </p>
+                )}
                 {plan && (
                     <div css={tw`bg-neutral-700 rounded p-4 mt-4`}>
                         <p css={tw`text-sm text-neutral-100 mb-2`}>
@@ -534,8 +563,8 @@ const PluginInstallerContainer = () => {
                     </div>
                 )}
                 <p css={tw`text-xs text-yellow-200 mt-4`}>
-                    If the server is running, Beacon will stop it, create a safety backup, apply the change, and start
-                    it again.
+                    If the server is running, the installer will stop it, create a safety backup, apply the change, and
+                    start it again.
                 </p>
                 <div css={tw`flex justify-end gap-3 mt-6`}>
                     <Button type={'button'} color={'grey'} onClick={() => setModalVisible(false)}>
@@ -564,17 +593,17 @@ const PluginInstallerContainer = () => {
                 />
                 <p className={'text-sm text-gray-200 leading-relaxed'}>
                     {serverStatus === 'running' || serverStatus === 'starting'
-                        ? 'This server is running. Beacon will stop it automatically, apply the change, and start it again.'
+                        ? 'The server is running. The installer will stop it, apply the change, and start it again.'
                         : pendingAction?.action === 'reinstall'
-                        ? 'Beacon will download and install the selected plugin again.'
-                        : 'Beacon will remove this plugin and dependencies that are not used by another Beacon-managed plugin.'}
+                        ? 'The installer will download and reinstall the selected plugin.'
+                        : 'The installer will remove this plugin and any dependencies that other plugins installed through this panel no longer need.'}
                 </p>
             </Dialog.Confirm>
 
             {!context?.enabled ? (
                 <ContentBox title={'Plugin Installer unavailable'}>
                     <p css={tw`text-sm text-neutral-300`}>
-                        {context?.unavailable_reason || 'Use a compatible plugin server in the Beacon nest.'}
+                        {context?.unavailable_reason || 'Use a supported server type that can run plugins.'}
                     </p>
                 </ContentBox>
             ) : (
@@ -596,7 +625,7 @@ const PluginInstallerContainer = () => {
 
                     <ContentBox title={'Installed plugins'} showLoadingOverlay={working}>
                         {installations.length === 0 ? (
-                            <p css={tw`text-sm text-neutral-300`}>No Beacon-managed plugins are installed.</p>
+                            <p css={tw`text-sm text-neutral-300`}>No plugins installed through this panel.</p>
                         ) : (
                             installations.map((item) => (
                                 <div

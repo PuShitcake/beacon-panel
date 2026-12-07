@@ -148,17 +148,23 @@ class PluginProviderTest extends TestCase
         $unreviewed = $valid;
         $unreviewed['id'] = 457;
         $unreviewed['reviewState'] = 'unreviewed';
+        $unreviewed['channel']['name'] = 'Beta';
+        $alpha = $valid;
+        $alpha['id'] = 458;
+        $alpha['channel']['name'] = 'Alpha';
         $wrong = $valid;
         $wrong['platformDependencies']['VELOCITY'] = ['4.2.1'];
         Http::fake([
             'hangar.papermc.io/api/v1/projects/123' => Http::response($this->project()),
-            'hangar.papermc.io/api/v1/projects/123/versions?*' => Http::response(['result' => [$valid, $unreviewed, $wrong]]),
+            'hangar.papermc.io/api/v1/projects/123/versions?*' => Http::response(['result' => [$valid, $unreviewed, $alpha, $wrong]]),
             'hangar.papermc.io/api/v1/projects/123/versions/456' => Http::response($valid),
             'hangar.papermc.io/api/v1/projects/123/versions/457' => Http::response($unreviewed),
+            'hangar.papermc.io/api/v1/projects/123/versions/458' => Http::response($alpha),
         ]);
         $versions = (new HangarPluginProvider())->versions('123', '4.3.1', 'velocity');
-        $this->assertSame(['123:456:velocity', '123:457:velocity'], array_column($versions, 'id'));
-        $this->assertSame(['reviewed', 'unreviewed'], array_column($versions, 'review_state'));
+        $this->assertSame(['123:456:velocity', '123:457:velocity', '123:458:velocity'], array_column($versions, 'id'));
+        $this->assertSame(['reviewed', 'unreviewed', 'reviewed'], array_column($versions, 'review_state'));
+        $this->assertSame(['release', 'beta', 'alpha'], array_column($versions, 'version_type'));
         Http::assertSent(fn ($request) => str_contains($request->url(), 'platform=VELOCITY') && str_contains($request->url(), 'platformVersion=4.3.1'));
     }
 

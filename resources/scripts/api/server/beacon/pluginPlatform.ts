@@ -6,8 +6,8 @@ export const velocityProviderNotice = (loader: string | null, provider: PluginPr
     if (loader !== 'velocity' || provider === 'hangar') return null;
 
     return provider === 'curseforge'
-        ? 'CurseForge results are candidates. Beacon does not inspect the JAR to confirm it is a Velocity plugin. Choose a Velocity build and check the author requirements.'
-        : 'Only Velocity-tagged releases are listed. Beacon uses provider metadata, not JAR inspection. Check the author requirements for your Velocity version.';
+        ? "CurseForge results may include releases for other platforms. Choose a Velocity build and check the author's requirements."
+        : "The installer uses provider tags to list Velocity releases. Check the author's requirements for your Velocity version.";
 };
 
 export const pluginRuntimeLabel = (runtime: {

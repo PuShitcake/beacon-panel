@@ -671,6 +671,47 @@ class PluginInstallerTest extends TestCase
         $this->assertSame('plugin.install', BeaconOperation::query()->firstOrFail()->type);
     }
 
+    public function testPluginBetaOptInAppliesToPreviewInstallAndReinstall(): void
+    {
+        $provider = \Mockery::mock(ModrinthPluginProvider::class);
+        $root = $this->version();
+        $root['dependencies'] = [['project_id' => 'library', 'dependency_type' => 'required']];
+        $dependency = array_replace($this->version(), ['id' => 'library-beta', 'project_id' => 'library', 'version_type' => 'beta']);
+        $dependency['file']['filename'] = 'library-beta.jar';
+        $provider->allows('version')->with('v1')->andReturn($root);
+        $provider->allows('version')->with('library-beta')->andReturn($dependency);
+        $provider->allows('versions')->with('library', '1.20.1', 'paper')->andReturn([$dependency]);
+        app()->instance(ModrinthPluginProvider::class, $provider);
+        $controller = app(BeaconPluginController::class);
+        $input = ['provider' => 'modrinth', 'version_id' => 'v1'];
+        try {
+            $controller->install($this->request('POST', $input), $this->server());
+            $this->fail('Automatic beta dependency selection requires opt-in.');
+        } catch (ConflictHttpException $exception) {
+            $this->assertStringContainsString('No stable compatible version', $exception->getMessage());
+        }
+        Bus::assertNotDispatched(ProcessPluginOperationJob::class);
+
+        $plan = $controller->plan($this->request('GET', $input + ['allow_beta_dependencies' => '1']), $this->server());
+        $this->assertSame(['v1', 'library-beta'], array_column($plan->getData(true)['data']['files'], 'version_id'));
+        $controller->install($this->request('POST', $input + ['allow_beta_dependencies' => true]), $this->server());
+        $operation = BeaconOperation::query()->where('type', 'plugin.install')->firstOrFail();
+        $this->assertTrue($operation->payload['intent']['allow_beta_dependencies']);
+        $this->assertSame(['v1', 'library-beta'], array_column($operation->payload['plan']['files'], 'version_id'));
+        $operation->forceFill(['status' => 'succeeded'])->save();
+        $id = DB::table('beacon_content_installations')->insertGetId([
+            'server_id' => 1, 'operation_id' => $operation->id, 'provider' => 'modrinth', 'project_type' => 'plugin',
+            'destination' => 'plugins', 'project_id' => 'plugin', 'version_id' => 'v1', 'filename' => 'fixture.jar',
+            'dependencies' => '["library"]', 'is_dependency' => false,
+        ]);
+        $preview = $controller->plan($this->request('GET', $input + ['allow_beta_dependencies' => '1', 'installation_id' => $id]), $this->server());
+        $this->assertSame(['v1', 'library-beta'], array_column($preview->getData(true)['data']['files'], 'version_id'));
+        $controller->reinstall($this->request('POST', [], 'reinstall-key'), $this->server(), $id);
+        $reinstall = BeaconOperation::query()->where('type', 'plugin.reinstall')->firstOrFail();
+        $this->assertTrue($reinstall->payload['intent']['allow_beta_dependencies']);
+        $this->assertSame(['v1', 'library-beta'], array_column($reinstall->payload['plan']['files'], 'version_id'));
+    }
+
     public static function providers(): array
     {
         return [['curseforge'], ['modrinth'], ['hangar'], ['velocity-hangar'], ['velocity-curseforge'], ['velocity-modrinth'], ['unreviewed-hangar']];

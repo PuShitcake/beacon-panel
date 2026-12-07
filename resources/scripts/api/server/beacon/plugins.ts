@@ -177,10 +177,17 @@ export const getPluginVersions = async (
 export const getPluginPlan = async (
     server: string,
     version: string,
-    provider: PluginProvider = 'curseforge'
+    provider: PluginProvider = 'curseforge',
+    allowBetaDependencies = false,
+    installation?: number
 ): Promise<PluginInstallPlan> => {
     const { data } = await http.get(`${base(server)}/plan`, {
-        params: { provider, version_id: version },
+        params: {
+            provider,
+            version_id: version,
+            allow_beta_dependencies: Number(allowBetaDependencies),
+            installation_id: installation,
+        },
     });
     return data.data;
 };
@@ -188,11 +195,12 @@ export const getPluginPlan = async (
 export const installPlugin = async (
     server: string,
     version: string,
-    provider: PluginProvider = 'curseforge'
+    provider: PluginProvider = 'curseforge',
+    allowBetaDependencies = false
 ): Promise<PluginOperation> => {
     const { data } = await http.post(
         `${base(server)}/install`,
-        { provider, version_id: version },
+        { provider, version_id: version, allow_beta_dependencies: allowBetaDependencies },
         { headers: mutationHeaders() }
     );
     return data.data;
@@ -202,11 +210,12 @@ export const updatePlugin = async (
     server: string,
     installation: number,
     version: string,
-    provider: PluginProvider = 'curseforge'
+    provider: PluginProvider = 'curseforge',
+    allowBetaDependencies = false
 ): Promise<PluginOperation> => {
     const { data } = await http.post(
         `${base(server)}/installations/${installation}/update`,
-        { provider, version_id: version },
+        { provider, version_id: version, allow_beta_dependencies: allowBetaDependencies },
         { headers: mutationHeaders() }
     );
     return data.data;

@@ -25,6 +25,8 @@ class BeaconModRequest extends ClientApiRequest
                 ? ['sometimes', 'nullable', 'string', Rule::in(config('beacon.mods.categories', []))]
                 : ['sometimes', 'nullable', 'string', 'regex:/^[1-9][0-9]{0,18}$/D'],
             'version_id' => 'sometimes|string|max:64',
+            'allow_beta_dependencies' => 'sometimes|boolean',
+            'installation_id' => 'sometimes|integer|min:1',
             'offset' => 'sometimes|integer|min:0|max:10000',
         ];
     }

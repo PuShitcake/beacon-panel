@@ -212,6 +212,29 @@ class AddonInstallerTest extends TestCase
         Bus::assertDispatchedTimes(ProcessAddonOperationJob::class, 1);
     }
 
+    public function testContextAllowsBrowsingBeforeExplicitRuntimeVerification(): void
+    {
+        $server = Server::findOrFail(1);
+        $egg = (new \Pterodactyl\Models\Egg())->forceFill(['name' => 'Vanilla Bedrock']);
+        $egg->setRelation('nest', (new \Pterodactyl\Models\Nest())->forceFill(['name' => 'Beacon']));
+        $server->setRelation('egg', $egg);
+        $this->runtime->allows('worlds')->andReturn(['Bedrock level']);
+        $this->runtime->expects('cachedForBrowse')->with($server)->twice()->andReturn(null, $this->identity);
+        $this->runtime->expects('verifyForBrowse')->with($server, null)->once()->andReturn($this->identity);
+        $controller = app(BeaconAddonController::class);
+
+        $pending = $controller->context($this->request(), $server)->getData(true)['data'];
+        $this->assertTrue($pending['can_browse']);
+        $this->assertTrue($pending['runtime_verification_required']);
+        $this->assertFalse($pending['ready']);
+
+        $verified = $controller->context($this->request(['verify_runtime' => '1']), $server)->getData(true)['data'];
+        $this->assertTrue($verified['ready']);
+        $this->assertSame($this->identity['version'], $verified['version']);
+        $this->assertFalse($verified['runtime_verification_required']);
+        $this->assertSame($verified, $controller->context($this->request(), $server)->getData(true)['data']);
+    }
+
     public function testUploadRequestAndPreviewHaveNoFixedFileByteLimit(): void
     {
         $request = $this->request(['provider' => 'upload']);

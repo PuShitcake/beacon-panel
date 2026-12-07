@@ -6,6 +6,7 @@ use Pterodactyl\Models\Server;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Pterodactyl\Beacon\Minecraft\VanillaFileReader;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Pterodactyl\Beacon\Minecraft\BedrockPropertyPolicy;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
 use Pterodactyl\Beacon\Minecraft\BedrockConfigurationService;
@@ -29,12 +30,7 @@ class AddonRuntime
     public function resolve(Server $server, ?array $known = null): array
     {
         $this->assertSupported($server);
-        $files = $this->files->setServer($server);
-        $entry = collect($files->getDirectory('/'))->firstWhere('name', 'bedrock_server');
-        if (!is_array($entry) || ($entry['file'] ?? null) !== true || ($entry['symlink'] ?? null) !== false
-            || !is_int($entry['size'] ?? null) || $entry['size'] < 64 || $entry['size'] > 536870912) {
-            throw new ConflictHttpException('A regular Bedrock server binary is required before installing add-ons.');
-        }
+        $entry = $this->binaryEntry($server);
         $hash = hash_init('sha256');
         $size = 0;
         $header = '';
@@ -45,7 +41,7 @@ class AddonRuntime
             }
             hash_update($hash, $chunk);
         });
-        if ($header !== "\x7fELF\x02\x01" || $size !== $entry['size'] || $entry !== collect($files->getDirectory('/'))->firstWhere('name', 'bedrock_server')) {
+        if ($header !== "\x7fELF\x02\x01" || $size !== $entry['size'] || $entry !== $this->binaryEntry($server)) {
             throw new ConflictHttpException('The Bedrock binary changed during verification. Refresh Add-ons Installer.');
         }
         $identity = hash_final($hash);
@@ -54,6 +50,10 @@ class AddonRuntime
         $stamp = hash('sha256', json_encode([$identity, $server->egg_id, $server->image, $server->startup, $variables], JSON_THROW_ON_ERROR));
         $key = 'beacon:addons:runtime:' . $server->uuid . ':' . $identity;
         $version = Cache::get($key);
+        $cached = Cache::get($this->browseCacheKey($server));
+        if (!is_string($version) && ($cached['sha256'] ?? null) === $identity) {
+            $version = $cached['runtime']['version'];
+        }
         // A prior verified installation remains removable after Redis expires/restarts.
         if (!is_string($version) && ($known['identity'] ?? null) === $stamp && is_string($known['version'] ?? null)
             && preg_match('/^1\.[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?$/D', $known['version'])) {
@@ -69,7 +69,64 @@ class AddonRuntime
             throw new ConflictHttpException('Start Bedrock once and refresh this page so its version can be verified. Panel must reach its game status port (TCP for NetherNet, UDP for legacy RakNet).');
         }
 
-        return ['version' => $version, 'selection' => $this->selection($server), 'identity' => $stamp];
+        $runtime = ['version' => $version, 'selection' => $this->selection($server), 'identity' => $stamp];
+        if (is_string($entry['modified'] ?? null) && $entry['modified'] !== '') {
+            Cache::put($this->browseCacheKey($server), [
+                'fingerprint' => $this->browseFingerprint($server, $entry, $runtime['selection']),
+                'sha256' => $identity,
+                'runtime' => $runtime,
+            ], now()->addDays(30));
+        }
+
+        return $runtime;
+    }
+
+    public function cachedForBrowse(Server $server): ?array
+    {
+        $this->assertSupported($server);
+        $entry = $this->binaryEntry($server);
+        $cached = Cache::get($this->browseCacheKey($server));
+        if (!is_string($entry['modified'] ?? null) || $entry['modified'] === '' || $cached === null
+            || $cached['fingerprint'] !== $this->browseFingerprint($server, $entry, $this->selection($server))) {
+            return null;
+        }
+
+        return $cached['runtime'];
+    }
+
+    public function verifyForBrowse(Server $server, ?array $known = null): array
+    {
+        try {
+            return Cache::lock($this->browseCacheKey($server) . ':verify', 130)->block(
+                55,
+                fn () => $this->cachedForBrowse($server) ?? $this->resolve($server, $known)
+            );
+        } catch (LockTimeoutException) {
+            throw new ConflictHttpException('Bedrock verification is already running. Refresh this page shortly.');
+        }
+    }
+
+    private function binaryEntry(Server $server): array
+    {
+        $entry = collect($this->files->setServer($server)->getDirectory('/'))->firstWhere('name', 'bedrock_server');
+        if (!is_array($entry) || ($entry['file'] ?? null) !== true || ($entry['symlink'] ?? null) !== false
+            || !is_int($entry['size'] ?? null) || $entry['size'] < 64 || $entry['size'] > 536870912) {
+            throw new ConflictHttpException('A regular Bedrock server binary is required before installing add-ons.');
+        }
+
+        return $entry;
+    }
+
+    private function browseCacheKey(Server $server): string
+    {
+        return 'beacon:addons:browse-runtime:' . $server->uuid;
+    }
+
+    // File metadata is suitable for display caching. Mutations still verify the entire binary.
+    private function browseFingerprint(Server $server, array $entry, string $selection): array
+    {
+        return [$server->node_id, $server->installed_at?->toISOString(), $selection, $entry['size'],
+            $entry['modified'], $entry['created'] ?? null];
     }
 
     public function selection(Server $server): string

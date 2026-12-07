@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import tw from 'twin.macro';
 import { ServerContext } from '@/state/server';
+import { httpErrorToHuman } from '@/api/http';
+import { preferredContentVersion, visibleContentVersions } from '@/api/server/beacon/contentVersionChannels';
 import useFlash from '@/plugins/useFlash';
 import FlashMessageRender from '@/components/FlashMessageRender';
 import ServerContentBlock from '@/components/elements/ServerContentBlock';
@@ -70,10 +72,13 @@ const ModInstallerContainer = () => {
     const [modalMode, setModalMode] = useState<ModalMode>('install');
     const [editing, setEditing] = useState<ModInstallation>();
     const [modalVisible, setModalVisible] = useState(false);
+    const [hideBeta, setHideBeta] = useState(false);
+    const [modalError, setModalError] = useState<string>();
     const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
     const [active, setActive] = useState<ModOperation | null>(null);
     const [loading, setLoading] = useState(true);
     const [working, setWorking] = useState(false);
+    const visibleVersions = visibleContentVersions(versions, !hideBeta);
     const operationInProgress = active?.status === 'pending' || active?.status === 'running';
     const fileInventory = useContentFileInventory(
         server.uuid,
@@ -217,74 +222,84 @@ const ModInstallerContainer = () => {
         setActive(null);
     };
 
-    const loadPlan = async (selected: string, selectedProvider = modalProvider) => {
+    const loadPlan = async (selected: string, selectedProvider: ModProvider, beta: boolean, installation?: number) => {
+        const token = generation.current;
         setVersionId(selected);
         setPlan(undefined);
+        setModalError(undefined);
         if (!selected) return;
         setWorking(true);
         try {
-            setPlan(await getModPlan(server.uuid, selected, selectedProvider));
+            const nextPlan = await getModPlan(server.uuid, selected, selectedProvider, beta, installation);
+            if (token === generation.current) setPlan(nextPlan);
         } catch (error) {
-            clearAndAddHttpError({ key: 'beacon-mods', error });
+            if (token === generation.current) setModalError(httpErrorToHuman(error));
         } finally {
-            setWorking(false);
+            if (token === generation.current) setWorking(false);
         }
     };
 
-    const openInstall = async (project: ModProject) => {
+    const openVersionPicker = async (
+        projectId: string,
+        selectedProvider: ModProvider,
+        installation?: ModInstallation
+    ) => {
+        const token = generation.current;
+        setEditing(installation);
+        setModalMode(installation ? 'update' : 'install');
+        setModalProvider(selectedProvider);
+        setVersions([]);
+        setVersionId('');
+        setPlan(undefined);
+        setHideBeta(false);
+        setModalError(undefined);
         setWorking(true);
+        setModalVisible(true);
         clearFlashes('beacon-mods');
         try {
-            const available = await getModVersions(server.uuid, project.id, provider);
-            if (available.length === 0) throw new Error('No compatible version is available for this server.');
-            setSelectedProject(project);
-            setEditing(undefined);
+            const available = await getModVersions(server.uuid, projectId, selectedProvider);
+            if (token !== generation.current) return;
             setVersions(available);
-            setModalMode('install');
-            setModalProvider(provider);
-            setModalVisible(true);
-            await loadPlan(available[0].id, provider);
+            const firstVersion = preferredContentVersion(available);
+            if (firstVersion) await loadPlan(firstVersion.id, selectedProvider, true, installation?.id);
         } catch (error) {
-            clearAndAddHttpError({ key: 'beacon-mods', error });
+            if (token === generation.current) setModalError(httpErrorToHuman(error));
         } finally {
-            setWorking(false);
+            if (token === generation.current) setWorking(false);
         }
     };
 
-    const openUpdate = async (installation: ModInstallation) => {
-        setWorking(true);
-        clearFlashes('beacon-mods');
-        try {
-            const available = await getModVersions(server.uuid, installation.project_id, installation.provider);
-            if (available.length === 0) throw new Error('No compatible update is available for this server.');
-            setSelectedProject(undefined);
-            setEditing(installation);
-            setVersions(available);
-            setModalMode('update');
-            setModalProvider(installation.provider);
-            setModalVisible(true);
-            await loadPlan(available[0].id, installation.provider);
-        } catch (error) {
-            clearAndAddHttpError({ key: 'beacon-mods', error });
-        } finally {
-            setWorking(false);
-        }
+    const openInstall = (project: ModProject) => {
+        setSelectedProject(project);
+        return openVersionPicker(project.id, provider);
+    };
+
+    const openUpdate = (installation: ModInstallation) =>
+        openVersionPicker(installation.project_id, installation.provider, installation);
+
+    const toggleHideBeta = (checked: boolean) => {
+        setHideBeta(checked);
+        const available = visibleContentVersions(versions, !checked);
+        const selected = available.find((version) => version.id === versionId) ?? available[0];
+        void loadPlan(selected?.id ?? '', modalProvider, !checked, editing?.id);
     };
 
     const submit = async () => {
         if (!versionId || !plan) return;
         setWorking(true);
-        clearFlashes('beacon-mods');
+        setModalError(undefined);
+        let operation: ModOperation | undefined;
         try {
-            const operation =
+            operation =
                 modalMode === 'update' && editing
-                    ? await updateMod(server.uuid, editing.id, versionId, editing.provider)
-                    : await installMod(server.uuid, versionId, modalProvider);
+                    ? await updateMod(server.uuid, editing.id, versionId, editing.provider, !hideBeta)
+                    : await installMod(server.uuid, versionId, modalProvider, !hideBeta);
             setModalVisible(false);
             await awaitOperation(operation);
             addFlash({ key: 'beacon-mods', type: 'success', message: 'Mod operation completed.' });
         } catch (error) {
-            clearAndAddHttpError({ key: 'beacon-mods', error });
+            if (operation) clearAndAddHttpError({ key: 'beacon-mods', error });
+            else setModalError(httpErrorToHuman(error));
         } finally {
             setWorking(false);
         }
@@ -324,14 +339,47 @@ const ModInstallerContainer = () => {
                 <p css={tw`text-sm text-neutral-300 mb-4`}>
                     Only versions compatible with Minecraft {context?.game_version} and {context?.loader} are shown.
                 </p>
-                <Select value={versionId} onChange={(event) => void loadPlan(event.currentTarget.value, modalProvider)}>
-                    {versions.map((item, index) => (
+                <label css={tw`flex items-center gap-2 text-sm text-neutral-100`}>
+                    <Input
+                        type={'checkbox'}
+                        checked={hideBeta}
+                        disabled={working || versions.length === 0}
+                        onChange={(event) => toggleHideBeta(event.currentTarget.checked)}
+                        aria-describedby={'beacon-mods-beta-description'}
+                    />
+                    Hide beta
+                </label>
+                <p id={'beacon-mods-beta-description'} css={tw`text-xs text-neutral-300 mt-1 mb-3`}>
+                    Limits automatic dependency selection to release versions.
+                </p>
+                <Select
+                    aria-label={'Mod version'}
+                    value={versionId}
+                    disabled={working || visibleVersions.length === 0}
+                    onChange={(event) =>
+                        void loadPlan(event.currentTarget.value, modalProvider, !hideBeta, editing?.id)
+                    }
+                >
+                    {visibleVersions.length === 0 && <option value={''}>No version available</option>}
+                    {visibleVersions.map((item, index) => (
                         <option value={item.id} key={item.id}>
                             {index === 0 ? 'Latest compatible - ' : ''}
-                            {item.name} ({item.version_number})
+                            {item.name} ({item.version_number}){item.version_type === 'beta' ? ' [Beta]' : ''}
                         </option>
                     ))}
                 </Select>
+                {modalError && (
+                    <p role={'alert'} css={tw`mt-3 rounded bg-red-900 p-3 text-sm text-red-100`}>
+                        {modalError}
+                    </p>
+                )}
+                {!working && !modalError && visibleVersions.length === 0 && (
+                    <p role={'status'} css={tw`mt-3 text-sm text-neutral-300`}>
+                        {hideBeta && versions.some((version) => version.version_type === 'beta')
+                            ? 'Only compatible beta versions are available. Uncheck Hide beta to see them.'
+                            : 'No compatible version is available for this server.'}
+                    </p>
+                )}
                 {plan && (
                     <div css={tw`bg-neutral-700 rounded p-4 mt-4`}>
                         <p css={tw`text-sm text-neutral-100 mb-2`}>
@@ -353,8 +401,8 @@ const ModInstallerContainer = () => {
                     </div>
                 )}
                 <p css={tw`text-xs text-yellow-200 mt-4`}>
-                    If the server is running, Beacon will stop it, create a safety backup, apply the change, and start
-                    it again.
+                    If the server is running, the installer will stop it, create a safety backup, apply the change, and
+                    start it again.
                 </p>
                 <div css={tw`flex justify-end gap-3 mt-6`}>
                     <Button type={'button'} color={'grey'} onClick={() => setModalVisible(false)}>
@@ -379,10 +427,10 @@ const ModInstallerContainer = () => {
                 />
                 <p className={'text-sm text-gray-200 leading-relaxed'}>
                     {serverStatus === 'running' || serverStatus === 'starting'
-                        ? 'This server is running. Beacon will stop it automatically, apply the change, and start it again.'
+                        ? 'The server is running. The installer will stop it, apply the change, and start it again.'
                         : pendingAction?.action === 'reinstall'
-                        ? 'Beacon will download and install the selected mod again.'
-                        : 'Beacon will remove this mod and dependencies that are not used by another Beacon-managed mod.'}
+                        ? 'The installer will download and reinstall the selected mod.'
+                        : 'The installer will remove this mod and any dependencies that other mods installed through this panel no longer need.'}
                 </p>
             </Dialog.Confirm>
 
@@ -414,7 +462,7 @@ const ModInstallerContainer = () => {
                             <p css={tw`text-sm text-neutral-300 mb-2`}>Could not read server files.</p>
                         )}
                         {installations.length === 0 ? (
-                            <p css={tw`text-sm text-neutral-300`}>No Beacon-managed mods are installed.</p>
+                            <p css={tw`text-sm text-neutral-300`}>No mods installed through this panel.</p>
                         ) : (
                             installations.map((item) => (
                                 <div

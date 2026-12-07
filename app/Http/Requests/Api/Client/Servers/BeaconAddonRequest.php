@@ -19,6 +19,6 @@ class BeaconAddonRequest extends ClientApiRequest
         return ['query' => 'sometimes|nullable|string|max:100', 'offset' => 'sometimes|integer|min:0|max:9980',
             'provider' => 'sometimes|string|in:curseforge,upload', 'version_id' => 'sometimes|string|max:64',
             'world' => 'sometimes|string|max:64', 'archive_id' => 'sometimes|string|size:64|regex:/^[a-f0-9]+$/D',
-            'file' => 'sometimes|file', 'acknowledge' => 'sometimes|boolean'];
+            'file' => 'sometimes|file', 'acknowledge' => 'sometimes|boolean', 'verify_runtime' => 'sometimes|boolean'];
     }
 }

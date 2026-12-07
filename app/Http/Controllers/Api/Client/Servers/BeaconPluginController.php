@@ -161,7 +161,16 @@ class BeaconPluginController extends ClientApiController
     {
         $request->validate(['version_id' => 'required|string|max:64']);
         $runtime = $this->pluginRuntime($server);
-        $plan = $this->buildPlan($server, $request->string('version_id')->toString(), $runtime, $this->providerKey($request));
+        $installation = $request->has('installation_id') ? $this->installation($server, $request->integer('installation_id')) : null;
+        $plan = $this->buildPlan(
+            $server,
+            $request->string('version_id')->toString(),
+            $runtime,
+            $installation?->provider ?? $this->providerKey($request),
+            $installation ? $this->replacementInstallations($server, $installation)->pluck('id')->all() : [],
+            $installation?->project_id,
+            $request->boolean('allow_beta_dependencies'),
+        );
 
         return new JsonResponse(['data' => $this->publicPlan($plan)]);
     }
@@ -194,13 +203,14 @@ class BeaconPluginController extends ClientApiController
         $runtime = $this->pluginRuntime($server);
         $versionId = $request->string('version_id')->toString();
         $provider = $this->providerKey($request);
+        $allowBeta = $request->boolean('allow_beta_dependencies');
 
         return $this->start($request, $server, 'install', [
             'action' => 'install',
             'provider' => $provider,
-            'intent' => ['provider' => $provider, 'version_id' => $versionId],
+            'intent' => ['provider' => $provider, 'version_id' => $versionId, ...($allowBeta ? ['allow_beta_dependencies' => true] : [])],
             'runtime' => $runtime,
-            'plan' => $this->buildPlan($server, $versionId, $runtime, $provider),
+            'plan' => $this->buildPlan($server, $versionId, $runtime, $provider, allowBetaDependencies: $allowBeta),
             'replace_installation_ids' => [],
             'phase' => 'prepare',
         ]);
@@ -213,13 +223,14 @@ class BeaconPluginController extends ClientApiController
         $installation = $this->installation($server, $installationId);
         $replace = $this->replacementInstallations($server, $installation);
         $versionId = $request->string('version_id')->toString();
+        $allowBeta = $request->boolean('allow_beta_dependencies');
 
         return $this->start($request, $server, 'update', [
             'action' => 'update',
             'provider' => $installation->provider,
-            'intent' => ['provider' => $installation->provider, 'installation_id' => $installation->id, 'version_id' => $versionId],
+            'intent' => ['provider' => $installation->provider, 'installation_id' => $installation->id, 'version_id' => $versionId, ...($allowBeta ? ['allow_beta_dependencies' => true] : [])],
             'runtime' => $runtime,
-            'plan' => $this->buildPlan($server, $versionId, $runtime, $installation->provider, $replace->pluck('id')->all(), $installation->project_id),
+            'plan' => $this->buildPlan($server, $versionId, $runtime, $installation->provider, $replace->pluck('id')->all(), $installation->project_id, $allowBeta),
             'installation_id' => $installation->id,
             'replace_installation_ids' => $replace->pluck('id')->all(),
             'phase' => 'prepare',
@@ -231,13 +242,14 @@ class BeaconPluginController extends ClientApiController
         $runtime = $this->pluginRuntime($server);
         $installation = $this->installation($server, $installationId);
         $replace = $this->replacementInstallations($server, $installation);
+        $allowBeta = data_get($installation->operation?->payload, 'intent.allow_beta_dependencies') === true;
 
         return $this->start($request, $server, 'reinstall', [
             'action' => 'reinstall',
             'provider' => $installation->provider,
-            'intent' => ['provider' => $installation->provider, 'installation_id' => $installation->id, 'version_id' => $installation->version_id],
+            'intent' => ['provider' => $installation->provider, 'installation_id' => $installation->id, 'version_id' => $installation->version_id, ...($allowBeta ? ['allow_beta_dependencies' => true] : [])],
             'runtime' => $runtime,
-            'plan' => $this->buildPlan($server, $installation->version_id, $runtime, $installation->provider, $replace->pluck('id')->all(), $installation->project_id),
+            'plan' => $this->buildPlan($server, $installation->version_id, $runtime, $installation->provider, $replace->pluck('id')->all(), $installation->project_id, $allowBeta),
             'installation_id' => $installation->id,
             'replace_installation_ids' => $replace->pluck('id')->all(),
             'phase' => 'prepare',
@@ -335,7 +347,7 @@ class BeaconPluginController extends ClientApiController
         return new JsonResponse(['data' => $this->operationData($operation)], JsonResponse::HTTP_ACCEPTED);
     }
 
-    private function buildPlan(Server $server, string $versionId, array $runtime, string $provider, array $ignoreIds = [], ?string $expectedProject = null): array
+    private function buildPlan(Server $server, string $versionId, array $runtime, string $provider, array $ignoreIds = [], ?string $expectedProject = null, bool $allowBetaDependencies = false): array
     {
         $plan = $this->providerCall(fn () => $this->planner->handle(
             $versionId,
@@ -344,6 +356,7 @@ class BeaconPluginController extends ClientApiController
             'plugin',
             $provider,
             $this->providers->forPlatform($provider, $runtime['loader']),
+            $allowBetaDependencies,
         ));
         if ($expectedProject !== null && !collect($plan['files'])->contains(fn (array $file) => !$file['dependency'] && $file['project_id'] === $expectedProject)) {
             throw new ConflictHttpException('Select a version belonging to this installed plugin and its original provider.');

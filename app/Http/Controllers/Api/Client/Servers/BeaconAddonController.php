@@ -31,16 +31,24 @@ class BeaconAddonController extends ClientApiController
     public function context(BeaconAddonRequest $request, Server $server): JsonResponse
     {
         $supported = BedrockConfigurationService::supports($server);
+        $canBrowse = false;
+        $verificationRequired = false;
         $runtime = null;
         $reason = $supported ? null : 'Add-ons Installer is available only for Vanilla Bedrock in the Beacon nest.';
         $worlds = [];
         if ($supported) {
             try {
-                $known = BeaconAddonInstallation::where('server_id', $server->id)->latest('id')->first();
-                $runtime = $this->runtime->resolve($server, data_get($known?->manifest, 'runtime'));
+                $this->runtime->assertSupported($server);
+                $canBrowse = true;
                 $worlds = $this->runtime->worlds($server);
                 if ($worlds === []) {
                     $reason = 'Start Bedrock once to create its world, then refresh this page.';
+                } elseif ($request->boolean('verify_runtime')) {
+                    $known = BeaconAddonInstallation::where('server_id', $server->id)->latest('id')->first();
+                    $runtime = $this->runtime->verifyForBrowse($server, data_get($known?->manifest, 'runtime'));
+                } else {
+                    $runtime = $this->runtime->cachedForBrowse($server);
+                    $verificationRequired = $runtime === null;
                 }
             } catch (ConflictHttpException $e) {
                 $reason = $e->getMessage();
@@ -48,6 +56,7 @@ class BeaconAddonController extends ClientApiController
         }
 
         return new JsonResponse(['data' => ['enabled' => $supported, 'ready' => $runtime !== null && count($worlds) > 0,
+            'can_browse' => $canBrowse, 'runtime_verification_required' => $verificationRequired,
             'unavailable_reason' => $reason, 'version' => $runtime['version'] ?? null, 'worlds' => $worlds,
             'curseforge_available' => $this->provider->available(),
             'installations' => $supported ? BeaconAddonInstallation::where('server_id', $server->id)->get()->map(fn ($i) => $this->installationData($i)) : [],
