@@ -78,6 +78,9 @@ export default () => {
                 .map((route) => {
                     const link = (
                         <NavLink key={route.path} to={to(route.path, true)} exact={route.exact}>
+                            {route.icon && (
+                                <FontAwesomeIcon icon={route.icon} className={'hidden'} aria-hidden={'true'} />
+                            )}
                             {route.name}
                         </NavLink>
                     );
@@ -104,7 +107,7 @@ export default () => {
     );
 
     return (
-        <PanelLayout key={'server-router'} navigation={navigation} sectionTitle={name}>
+        <PanelLayout key={'server-router'} navigation={navigation} sectionTitle={name} serverNavigation>
             {!uuid || !id ? (
                 error ? (
                     <ServerError message={error} />

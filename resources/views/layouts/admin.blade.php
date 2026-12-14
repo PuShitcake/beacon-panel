@@ -35,7 +35,7 @@
             <![endif]-->
         @show
         @include('partials.panel-theme')
-        <link rel="stylesheet" href="{{ asset('themes/pterodactyl/css/admin-obsidian.css') }}">
+        <link rel="stylesheet" href="{{ asset('themes/pterodactyl/css/admin-obsidian.css') }}?v=2">
     </head>
     <body class="hold-transition skin-blue fixed sidebar-mini panel-admin">
         <div class="wrapper">

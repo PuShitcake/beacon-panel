@@ -39,9 +39,10 @@ interface Props {
     obsidian: boolean;
     navigation?: React.ReactNode;
     sectionTitle?: string;
+    serverNavigation?: boolean;
 }
 
-export default ({ obsidian, navigation, sectionTitle }: Props) => {
+export default ({ obsidian, navigation, sectionTitle, serverNavigation }: Props) => {
     const name = useStoreState((state: ApplicationStore) => state.settings.data!.name);
     const rootAdmin = useStoreState((state: ApplicationStore) => state.user.data!.rootAdmin);
     const [logoutOpen, setLogoutOpen] = useState(false);
@@ -78,6 +79,7 @@ export default ({ obsidian, navigation, sectionTitle }: Props) => {
                     rootAdmin={rootAdmin}
                     navigation={navigation}
                     sectionTitle={sectionTitle}
+                    serverNavigation={serverNavigation}
                     onLogoutRequest={() => setLogoutOpen(true)}
                 />
             </>

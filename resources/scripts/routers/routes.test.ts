@@ -12,6 +12,7 @@ jest.mock('@/components/server/files/FileManagerContainer', () => () => null);
 jest.mock('@/components/server/settings/SettingsContainer', () => () => null);
 jest.mock('@/components/dashboard/AccountOverviewContainer', () => () => null);
 jest.mock('@/components/dashboard/AccountApiContainer', () => () => null);
+jest.mock('@/components/dashboard/AccountAppearanceContainer', () => () => null);
 jest.mock('@/components/dashboard/ssh/AccountSSHContainer', () => () => null);
 jest.mock('@/components/dashboard/activity/ActivityLogContainer', () => () => null);
 jest.mock('@/components/server/ServerActivityLogContainer', () => () => null);

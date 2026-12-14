@@ -20,7 +20,11 @@ export default ({ labelled = false }: { labelled?: boolean }) => {
         <>
             {visible && <SearchModal appear visible={visible} onDismissed={() => setVisible(false)} />}
             {labelled ? (
-                <button type={'button'} className={'obsidian-nav-item'} onClick={() => setVisible(true)}>
+                <button
+                    type={'button'}
+                    className={'obsidian-nav-item obsidian-search-button'}
+                    onClick={() => setVisible(true)}
+                >
                     <FontAwesomeIcon icon={faSearch} /> Search
                 </button>
             ) : (

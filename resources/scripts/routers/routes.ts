@@ -1,4 +1,21 @@
 import React, { lazy } from 'react';
+import {
+    faBoxOpen,
+    faClock,
+    faCog,
+    faCubes,
+    faDatabase,
+    faFolder,
+    faHistory,
+    faListAlt,
+    faNetworkWired,
+    faPlayCircle,
+    faPlug,
+    faSlidersH,
+    faTerminal,
+    faUsers,
+    IconDefinition,
+} from '@fortawesome/free-solid-svg-icons';
 import ServerConsole from '@/components/server/console/ServerConsoleContainer';
 import DatabasesContainer from '@/components/server/databases/DatabasesContainer';
 import ScheduleContainer from '@/components/server/schedules/ScheduleContainer';
@@ -38,6 +55,7 @@ interface RouteDefinition {
 
 interface ServerRouteDefinition extends RouteDefinition {
     permission: string | string[] | null;
+    icon?: IconDefinition;
     ownerOnly?: boolean;
     beaconCapability?: 'plugins' | 'mods' | 'modpacks' | 'configuration' | 'addons';
 }
@@ -83,6 +101,7 @@ export default {
             path: '/',
             permission: null,
             name: 'Console',
+            icon: faTerminal,
             component: ServerConsole,
             exact: true,
         },
@@ -90,6 +109,7 @@ export default {
             path: '/files',
             permission: 'file.*',
             name: 'Files',
+            icon: faFolder,
             component: FileManagerContainer,
         },
         {
@@ -98,6 +118,7 @@ export default {
             ownerOnly: true,
             beaconCapability: 'addons',
             name: 'Add-ons Installer',
+            icon: faBoxOpen,
             component: AddonInstallerContainer,
         },
         {
@@ -106,6 +127,7 @@ export default {
             ownerOnly: true,
             beaconCapability: 'plugins',
             name: 'Plugin Installer',
+            icon: faPlug,
             component: PluginInstallerContainer,
         },
         {
@@ -114,6 +136,7 @@ export default {
             ownerOnly: true,
             beaconCapability: 'mods',
             name: 'Mod Installer',
+            icon: faCubes,
             component: ModInstallerContainer,
         },
         {
@@ -121,6 +144,7 @@ export default {
             permission: ['file.read-content', 'file.update'],
             beaconCapability: 'configuration',
             name: 'Configuration',
+            icon: faSlidersH,
             component: ConfigurationContainer,
         },
         {
@@ -133,12 +157,14 @@ export default {
             path: '/databases',
             permission: 'database.*',
             name: 'Databases',
+            icon: faDatabase,
             component: DatabasesContainer,
         },
         {
             path: '/schedules',
             permission: 'schedule.*',
             name: 'Schedules',
+            icon: faClock,
             component: ScheduleContainer,
         },
         {
@@ -151,36 +177,42 @@ export default {
             path: '/users',
             permission: 'user.*',
             name: 'Users',
+            icon: faUsers,
             component: UsersContainer,
         },
         {
             path: '/backups',
             permission: 'backup.*',
             name: 'Backups',
+            icon: faHistory,
             component: BackupContainer,
         },
         {
             path: '/network',
             permission: 'allocation.*',
             name: 'Network',
+            icon: faNetworkWired,
             component: NetworkContainer,
         },
         {
             path: '/startup',
             permission: 'startup.*',
             name: 'Startup',
+            icon: faPlayCircle,
             component: StartupContainer,
         },
         {
             path: '/settings',
             permission: ['settings.*', 'file.sftp'],
             name: 'Settings',
+            icon: faCog,
             component: SettingsContainer,
         },
         {
             path: '/activity',
             permission: 'activity.*',
             name: 'Activity',
+            icon: faListAlt,
             component: ServerActivityLogContainer,
         },
     ],

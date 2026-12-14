@@ -56,17 +56,21 @@ export default () => {
 
     return (
         <PageContentBlock title={'Dashboard'} showFlashKey={'dashboard'}>
-            {obsidian && <h1 className={'obsidian-page-title'}>Servers</h1>}
-            {rootAdmin && (
-                <div css={tw`mb-2 flex justify-end items-center`}>
-                    <p css={tw`uppercase text-xs text-neutral-400 mr-2`}>
-                        {showOnlyAdmin ? "Showing others' servers" : 'Showing your servers'}
-                    </p>
-                    <Switch
-                        name={'show_all_servers'}
-                        defaultChecked={showOnlyAdmin}
-                        onChange={() => setShowOnlyAdmin((s) => !s)}
-                    />
+            {(obsidian || rootAdmin) && (
+                <div className={obsidian ? 'obsidian-dashboard-header' : undefined}>
+                    {obsidian && <h1 className={'obsidian-page-title'}>Servers</h1>}
+                    {rootAdmin && (
+                        <div css={[tw`flex min-w-0 items-center justify-end`, !obsidian && tw`mb-2`]}>
+                            <p css={tw`mr-2 text-right text-xs uppercase text-neutral-400`}>
+                                {showOnlyAdmin ? "Showing others' servers" : 'Showing your servers'}
+                            </p>
+                            <Switch
+                                name={'show_all_servers'}
+                                defaultChecked={showOnlyAdmin}
+                                onChange={() => setShowOnlyAdmin((s) => !s)}
+                            />
+                        </div>
+                    )}
                 </div>
             )}
             {!servers ? (
@@ -80,6 +84,7 @@ export default () => {
                                     <ServerRow
                                         key={server.uuid}
                                         server={server}
+                                        obsidian={obsidian}
                                         css={index > 0 && !obsidian ? tw`mt-2` : undefined}
                                     />
                                 ))}
