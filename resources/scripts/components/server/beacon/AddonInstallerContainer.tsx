@@ -13,6 +13,7 @@ import Select from '@/components/elements/Select';
 import Modal from '@/components/elements/Modal';
 import Spinner from '@/components/elements/Spinner';
 import { Dialog } from '@/components/elements/dialog';
+import ContentSearchEmpty from '@/components/server/beacon/ContentSearchEmpty';
 import {
     AddonContext,
     AddonInstallation,
@@ -42,7 +43,7 @@ const AddonInstallerContainer = () => {
     const [query, setQuery] = useState('');
     const [projects, setProjects] = useState<AddonProject[]>([]);
     const [offset, setOffset] = useState(0);
-    const [total, setTotal] = useState(0);
+    const [total, setTotal] = useState<number | null>(null);
     const [world, setWorld] = useState('');
     const [catalogProject, setCatalogProject] = useState<AddonProject>();
     const [versions, setVersions] = useState<AddonVersion[]>([]);
@@ -79,20 +80,28 @@ const AddonInstallerContainer = () => {
             if (token === generation.current) setVerifyingRuntime(false);
         }
     };
-    const search = async (page = 0, token = generation.current) => {
+    const search = async (page = 0, searchQuery = query, token = generation.current) => {
         setWorking(true);
         clearFlashes(key);
         try {
-            const result = await addonSearch(server.uuid, query.trim(), page);
+            const result = await addonSearch(server.uuid, searchQuery.trim(), page);
             if (token !== generation.current) return;
             setProjects(result.projects);
             setOffset(result.offset);
             setTotal(result.total);
         } catch (error) {
-            if (token === generation.current) clearAndAddHttpError({ key, error });
+            if (token === generation.current) {
+                setProjects([]);
+                setTotal(null);
+                clearAndAddHttpError({ key, error });
+            }
         } finally {
             if (token === generation.current) setWorking(false);
         }
+    };
+    const clearSearch = () => {
+        setQuery('');
+        void search(0, '');
     };
     useEffect(() => {
         const token = ++generation.current;
@@ -100,11 +109,13 @@ const AddonInstallerContainer = () => {
         setVerifyingRuntime(false);
         setWorking(false);
         setRefreshing(false);
+        setProjects([]);
+        setTotal(null);
         setModal(false);
         setPreview(undefined);
         reload(token)
             .then((next) => {
-                if (next?.can_browse && next.curseforge_available) void search(0, token);
+                if (next?.can_browse && next.curseforge_available) void search(0, query, token);
                 if (next?.runtime_verification_required) void verifyRuntime(token);
             })
             .catch((error) => {
@@ -252,7 +263,7 @@ const AddonInstallerContainer = () => {
         } finally {
             if (token === generation.current) setWorking(false);
         }
-        if (next?.can_browse && next.curseforge_available && !context?.can_browse) void search(0, token);
+        if (next?.can_browse && next.curseforge_available && !context?.can_browse) void search(0, query, token);
         if (next?.runtime_verification_required) void verifyRuntime(token);
     };
     if (loading) return <Spinner size={'large'} centered />;
@@ -402,62 +413,76 @@ const AddonInstallerContainer = () => {
                                         value={query}
                                         maxLength={100}
                                         onChange={(event) => setQuery(event.currentTarget.value)}
-                                        placeholder={'Search add-ons or leave blank for popular results'}
+                                        placeholder={'Search add-ons'}
+                                        aria-describedby={'addon-search-help'}
+                                        css={tw`placeholder:text-neutral-300`}
                                         onKeyDown={(event) => event.key === 'Enter' && !busy && void search()}
                                     />
                                     <Button type={'button'} disabled={busy} onClick={() => void search()}>
                                         Search
                                     </Button>
                                 </div>
-                                <div css={tw`grid grid-cols-1 md:grid-cols-2 gap-3 mt-4`}>
-                                    {projects.map((project) => (
-                                        <button
-                                            type={'button'}
-                                            key={project.id}
-                                            disabled={busy}
-                                            onClick={() => void choose(project)}
-                                            css={tw`flex items-start gap-3 text-left bg-neutral-700 hover:bg-neutral-600 rounded p-3 min-w-0`}
-                                        >
-                                            {project.icon_url && (
-                                                <img
-                                                    src={project.icon_url}
-                                                    alt={''}
-                                                    loading={'lazy'}
-                                                    decoding={'async'}
-                                                    referrerPolicy={'no-referrer'}
-                                                    css={tw`w-12 h-12 rounded object-cover flex-none`}
-                                                />
-                                            )}
-                                            <span css={tw`min-w-0`}>
-                                                <span css={tw`block text-sm text-neutral-100`}>{project.title}</span>
-                                                <span css={tw`block text-xs text-neutral-400 mt-1 line-clamp-2`}>
-                                                    {project.description}
+                                <p id={'addon-search-help'} css={tw`mt-2 text-xs text-neutral-200`}>
+                                    Leave blank for popular results.
+                                </p>
+                                {projects.length > 0 && (
+                                    <div css={tw`grid grid-cols-1 md:grid-cols-2 gap-3 mt-4`}>
+                                        {projects.map((project) => (
+                                            <button
+                                                type={'button'}
+                                                key={project.id}
+                                                disabled={busy}
+                                                onClick={() => void choose(project)}
+                                                css={tw`flex items-start gap-3 text-left bg-neutral-700 hover:bg-neutral-600 rounded p-3 min-w-0`}
+                                            >
+                                                {project.icon_url && (
+                                                    <img
+                                                        src={project.icon_url}
+                                                        alt={''}
+                                                        loading={'lazy'}
+                                                        decoding={'async'}
+                                                        referrerPolicy={'no-referrer'}
+                                                        css={tw`w-12 h-12 rounded object-cover flex-none`}
+                                                    />
+                                                )}
+                                                <span css={tw`min-w-0`}>
+                                                    <span css={tw`block text-sm text-neutral-100`}>
+                                                        {project.title}
+                                                    </span>
+                                                    <span css={tw`block text-xs text-neutral-200 mt-1 line-clamp-2`}>
+                                                        {project.description}
+                                                    </span>
                                                 </span>
-                                            </span>
-                                        </button>
-                                    ))}
-                                </div>
-                                <div css={tw`flex justify-between mt-4`}>
-                                    <Button
-                                        type={'button'}
-                                        size={'xsmall'}
-                                        disabled={busy || !offset}
-                                        onClick={() => void search(Math.max(0, offset - 20))}
-                                    >
-                                        Previous
-                                    </Button>
-                                    <span css={tw`text-xs self-center text-neutral-400`}>
-                                        {total ? offset + 1 : 0}–{Math.min(offset + 20, total)} of {total}
-                                    </span>
-                                    <Button
-                                        type={'button'}
-                                        size={'xsmall'}
-                                        disabled={busy || offset + 20 >= total}
-                                        onClick={() => void search(offset + 20)}
-                                    >
-                                        Next
-                                    </Button>
-                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                {!busy && total !== null && projects.length === 0 && (
+                                    <ContentSearchEmpty onClearSearch={query.trim() ? clearSearch : undefined} />
+                                )}
+                                {total !== null && total > 0 && (
+                                    <div css={tw`flex justify-between mt-4`}>
+                                        <Button
+                                            type={'button'}
+                                            size={'xsmall'}
+                                            disabled={busy || !offset}
+                                            onClick={() => void search(Math.max(0, offset - 20))}
+                                        >
+                                            Previous
+                                        </Button>
+                                        <span css={tw`text-xs self-center text-neutral-400`}>
+                                            {offset + 1}–{Math.min(offset + 20, total)} of {total}
+                                        </span>
+                                        <Button
+                                            type={'button'}
+                                            size={'xsmall'}
+                                            disabled={busy || offset + 20 >= total}
+                                            onClick={() => void search(offset + 20)}
+                                        >
+                                            Next
+                                        </Button>
+                                    </div>
+                                )}
                             </>
                         )}
                     </ContentBox>
@@ -569,6 +594,17 @@ const AddonInstallerContainer = () => {
                                 requirements.
                             </span>
                         </label>
+                    </div>
+                )}
+                {!context?.ready && (
+                    <div role={'status'} css={tw`flex items-center gap-3 mt-5 text-sm text-neutral-200`}>
+                        {verifyingRuntime && <Spinner size={'small'} />}
+                        <p>
+                            {verifyingRuntime
+                                ? 'Checking the Bedrock version. You can install the add-on once the check finishes.'
+                                : context?.unavailable_reason ||
+                                  'Close this window and refresh to verify the Bedrock version.'}
+                        </p>
                     </div>
                 )}
                 <div css={tw`flex justify-end gap-3 mt-5`}>

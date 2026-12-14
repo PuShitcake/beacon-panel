@@ -6,6 +6,7 @@ import { preferredContentVersion, visibleContentVersions } from '@/api/server/be
 import useFlash from '@/plugins/useFlash';
 import FlashMessageRender from '@/components/FlashMessageRender';
 import ServerContentBlock from '@/components/elements/ServerContentBlock';
+import ContentSearchEmpty from '@/components/server/beacon/ContentSearchEmpty';
 import ContentBox from '@/components/elements/ContentBox';
 import Input from '@/components/elements/Input';
 import Select from '@/components/elements/Select';
@@ -63,7 +64,7 @@ const ModInstallerContainer = () => {
     const [query, setQuery] = useState('');
     const [category, setCategory] = useState('');
     const [offset, setOffset] = useState(0);
-    const [total, setTotal] = useState(0);
+    const [total, setTotal] = useState<number | null>(null);
     const [limit, setLimit] = useState(20);
     const [selectedProject, setSelectedProject] = useState<ModProject>();
     const [versions, setVersions] = useState<ModVersion[]>([]);
@@ -119,10 +120,19 @@ const ModInstallerContainer = () => {
             setLimit(result.limit);
             setTotal(result.total);
         } catch (error) {
-            if (token === generation.current) clearAndAddHttpError({ key: 'beacon-mods', error });
+            if (token === generation.current) {
+                setProjects([]);
+                setTotal(null);
+                clearAndAddHttpError({ key: 'beacon-mods', error });
+            }
         } finally {
             if (token === generation.current) setWorking(false);
         }
+    };
+
+    const clearSearch = () => {
+        setQuery('');
+        void runSearch(0, category, '');
     };
 
     useEffect(() => {
@@ -132,7 +142,7 @@ const ModInstallerContainer = () => {
         setCategory('');
         setQuery('');
         setOffset(0);
-        setTotal(0);
+        setTotal(null);
         setLimit(20);
         setProjects([]);
         setModalVisible(false);
@@ -551,7 +561,7 @@ const ModInstallerContainer = () => {
                         )}
                         <div css={tw`grid grid-cols-1 md:grid-cols-4 gap-3`}>
                             <div>
-                                <label css={tw`block text-xs uppercase text-neutral-400 mb-1`}>Provider</label>
+                                <label css={tw`block text-xs uppercase text-neutral-200 mb-1`}>Provider</label>
                                 <Select
                                     aria-label={'Provider'}
                                     value={provider}
@@ -567,7 +577,7 @@ const ModInstallerContainer = () => {
                                 </Select>
                             </div>
                             <div>
-                                <label css={tw`block text-xs uppercase text-neutral-400 mb-1`}>Category</label>
+                                <label css={tw`block text-xs uppercase text-neutral-200 mb-1`}>Category</label>
                                 <Select
                                     aria-label={'Category'}
                                     value={category}
@@ -586,14 +596,22 @@ const ModInstallerContainer = () => {
                                 </Select>
                             </div>
                             <div css={tw`md:col-span-2`}>
-                                <label css={tw`block text-xs uppercase text-neutral-400 mb-1`}>Search query</label>
+                                <label
+                                    htmlFor={'mod-search-query'}
+                                    css={tw`block text-xs uppercase text-neutral-200 mb-1`}
+                                >
+                                    Search query
+                                </label>
                                 <div css={tw`flex gap-3`}>
                                     <Input
+                                        id={'mod-search-query'}
                                         value={query}
                                         disabled={!context.provider_available}
                                         onChange={(event) => setQuery(event.currentTarget.value)}
-                                        onKeyDown={(event) => event.key === 'Enter' && void runSearch(0)}
-                                        placeholder={'Search mods or leave blank for popular mods'}
+                                        onKeyDown={(event) => event.key === 'Enter' && !working && void runSearch(0)}
+                                        placeholder={'Search mods'}
+                                        aria-describedby={'mod-search-help'}
+                                        css={tw`placeholder:text-neutral-300`}
                                         maxLength={100}
                                     />
                                     <Button
@@ -604,61 +622,71 @@ const ModInstallerContainer = () => {
                                         Search
                                     </Button>
                                 </div>
+                                <p id={'mod-search-help'} css={tw`mt-2 text-xs text-neutral-200`}>
+                                    Leave blank for popular results.
+                                </p>
                             </div>
                         </div>
-                        <div css={tw`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 mt-4`}>
-                            {projects.map((item) => (
-                                <button
+                        {projects.length > 0 && (
+                            <div css={tw`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 mt-4`}>
+                                {projects.map((item) => (
+                                    <button
+                                        type={'button'}
+                                        key={item.id}
+                                        onClick={() => void openInstall(item)}
+                                        css={tw`flex text-left bg-neutral-700 hover:bg-neutral-600 rounded p-3 min-w-0`}
+                                    >
+                                        {item.icon_url && (
+                                            <img
+                                                src={item.icon_url}
+                                                alt={''}
+                                                referrerPolicy={'no-referrer'}
+                                                css={tw`w-12 h-12 rounded mr-3 object-cover flex-none`}
+                                            />
+                                        )}
+                                        <span css={tw`min-w-0`}>
+                                            <span css={tw`block text-sm font-medium text-neutral-100 truncate`}>
+                                                {item.title}
+                                            </span>
+                                            <span css={tw`block text-xs text-neutral-200 mt-1 line-clamp-2`}>
+                                                {item.description}
+                                            </span>
+                                            <span css={tw`block text-xs text-neutral-200 mt-2`}>
+                                                {item.downloads.toLocaleString()} downloads
+                                            </span>
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {!working && context.provider_available && total !== null && projects.length === 0 && (
+                            <ContentSearchEmpty onClearSearch={query.trim() ? clearSearch : undefined} />
+                        )}
+                        {total !== null && total > 0 && (
+                            <div css={tw`flex justify-between mt-4`}>
+                                <Button
                                     type={'button'}
-                                    key={item.id}
-                                    onClick={() => void openInstall(item)}
-                                    css={tw`flex text-left bg-neutral-700 hover:bg-neutral-600 rounded p-3 min-w-0`}
+                                    size={'xsmall'}
+                                    color={'grey'}
+                                    disabled={offset === 0 || working || !context.provider_available}
+                                    onClick={() => void runSearch(Math.max(0, offset - limit))}
                                 >
-                                    {item.icon_url && (
-                                        <img
-                                            src={item.icon_url}
-                                            alt={''}
-                                            referrerPolicy={'no-referrer'}
-                                            css={tw`w-12 h-12 rounded mr-3 object-cover flex-none`}
-                                        />
-                                    )}
-                                    <span css={tw`min-w-0`}>
-                                        <span css={tw`block text-sm font-medium text-neutral-100 truncate`}>
-                                            {item.title}
-                                        </span>
-                                        <span css={tw`block text-xs text-neutral-400 mt-1 line-clamp-2`}>
-                                            {item.description}
-                                        </span>
-                                        <span css={tw`block text-xs text-neutral-500 mt-2`}>
-                                            {item.downloads.toLocaleString()} downloads
-                                        </span>
-                                    </span>
-                                </button>
-                            ))}
-                        </div>
-                        <div css={tw`flex justify-between mt-4`}>
-                            <Button
-                                type={'button'}
-                                size={'xsmall'}
-                                color={'grey'}
-                                disabled={offset === 0 || working || !context.provider_available}
-                                onClick={() => void runSearch(Math.max(0, offset - limit))}
-                            >
-                                Previous
-                            </Button>
-                            <span css={tw`text-xs text-neutral-400 self-center`}>
-                                {total === 0 ? 0 : offset + 1}-{Math.min(offset + limit, total)} of {total}
-                            </span>
-                            <Button
-                                type={'button'}
-                                size={'xsmall'}
-                                color={'grey'}
-                                disabled={offset + limit >= total || working || !context.provider_available}
-                                onClick={() => void runSearch(offset + limit)}
-                            >
-                                Next
-                            </Button>
-                        </div>
+                                    Previous
+                                </Button>
+                                <span css={tw`text-xs text-neutral-400 self-center`}>
+                                    {offset + 1}-{Math.min(offset + limit, total)} of {total}
+                                </span>
+                                <Button
+                                    type={'button'}
+                                    size={'xsmall'}
+                                    color={'grey'}
+                                    disabled={offset + limit >= total || working || !context.provider_available}
+                                    onClick={() => void runSearch(offset + limit)}
+                                >
+                                    Next
+                                </Button>
+                            </div>
+                        )}
                     </ContentBox>
 
                     <ContentBox title={'Operation history'}>
