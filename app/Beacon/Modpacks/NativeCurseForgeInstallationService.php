@@ -8,7 +8,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Bus;
 use Pterodactyl\Models\BeaconOperation;
 use Pterodactyl\Exceptions\DisplayException;
-use Pterodactyl\Models\BeaconContentInstallation;
 use Pterodactyl\Models\BeaconModpackInstallation;
 use Pterodactyl\Beacon\Operations\PublicOperationError;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
@@ -56,7 +55,7 @@ class NativeCurseForgeInstallationService
         return ['PROJECT_ID' => $project, 'VERSION' => $version];
     }
 
-    public function begin(Server $server, bool $reinstall, bool $start = false): BeaconOperation
+    public function begin(Server $server, bool $reinstall, bool $start = false, ?string $modPolicy = null, ?string $modRevision = null): BeaconOperation
     {
         // The callback must never execute HTTP requests back to Wings synchronously.
         $driver = config('queue.connections.' . config('queue.default') . '.driver');
@@ -64,7 +63,7 @@ class NativeCurseForgeInstallationService
             throw new DisplayException('An asynchronous Laravel queue worker is required for automatic modpack Java selection.');
         }
 
-        return DB::transaction(function () use ($server, $reinstall, $start) {
+        return DB::transaction(function () use ($server, $reinstall, $start, $modPolicy, $modRevision) {
             $server = Server::query()->lockForUpdate()->findOrFail($server->id);
             if (!$this->manages($server) || $server->isSuspended() || $server->transfer()->exists()) {
                 throw new DisplayException('This server cannot begin a native CurseForge installation in its current state.');
@@ -73,9 +72,15 @@ class NativeCurseForgeInstallationService
             if ($reinstall && BeaconModpackInstallation::query()->where('server_id', $server->id)->exists()) {
                 throw new DisplayException('This instance still has managed metadata from the retired Modpack Installer. An administrator must migrate that metadata before native reinstall is enabled. No files were changed.');
             }
-            if ($reinstall && BeaconContentInstallation::query()->where('server_id', $server->id)
-                ->where('project_type', 'mod')->where('destination', 'mods')->exists()) {
-                throw new DisplayException('Uninstall Beacon-managed add-on mods before reinstalling or changing this modpack. If Startup IDs were changed, restore the previous IDs to remove the mods first. Native reinstall can overwrite their files. No files were changed.');
+            if ($modPolicy !== null && !in_array($modPolicy, ['keep', 'remove'], true)) {
+                throw new DisplayException('Select Keep Mods or Remove Mods before reinstalling.');
+            }
+            $hasMods = $reinstall && NativeModpackModsService::managed($server)->exists();
+            if ($modPolicy !== null && $modRevision !== null && !hash_equals(NativeModpackModsService::revision($server), $modRevision)) {
+                throw new DisplayException('The installed mods changed. Review the list and confirm reinstall again.');
+            }
+            if ($hasMods && $modPolicy === null) {
+                throw new DisplayException('This server has additional mods. Open Reinstall Server in the client panel and choose Keep Mods or Remove Mods before reinstalling. No server files were changed.');
             }
             if (BeaconOperation::query()->where('server_id', $server->id)
                 ->whereIn('status', [BeaconOperation::STATUS_PENDING, BeaconOperation::STATUS_RUNNING])->exists()) {
@@ -99,6 +104,7 @@ class NativeCurseForgeInstallationService
                     'reinstall' => $reinstall,
                     'initial_install' => $server->installed_at === null,
                     'start_requested' => $start,
+                    ...($hasMods ? ['mod_policy' => $modPolicy, 'managed_mod_snapshot' => NativeModpackModsService::snapshot($server)] : []),
                 ],
             ]);
             $server->forceFill(['status' => Server::STATUS_INSTALLING])->save();
@@ -113,7 +119,7 @@ class NativeCurseForgeInstallationService
             return;
         }
         try {
-            Bus::dispatch((new FinalizeNativeCurseForgeInstallationJob($operation->id))->afterCommit()->delay(3));
+            Bus::dispatch((new FinalizeNativeCurseForgeInstallationJob($operation->id, isset($operation->payload['mod_policy'])))->afterCommit()->delay(3));
         } catch (\Throwable $exception) {
             $this->fail($operation, $exception, 'queue_dispatch');
             throw new DisplayException('The modpack runtime worker queue was unavailable. Restore the queue and reinstall.');
@@ -210,6 +216,9 @@ class NativeCurseForgeInstallationService
                 return false;
             }
             // Native reinstall overwrites pack files and has no automatic picker rollback.
+            if (isset($payload['mod_policy'])) {
+                app(NativeModpackModsService::class)->prepare($operation, $server, $files->setServer($server));
+            }
             // Remove only the bounded old manifest, so it cannot verify a different pack later.
             $installedRuntime->prepare($files->setServer($server));
             $operation->forceFill(['payload' => array_replace($payload, ['phase' => 'wait_install'])])->save();
@@ -224,8 +233,22 @@ class NativeCurseForgeInstallationService
         if (($wings->setServer($server)->getDetails()['state'] ?? null) !== 'offline') {
             return false;
         }
-        $release = $installedRuntime->resolve($server, $files, $wings, []);
-        $this->runtime->applyNativeCurseForgeImage($server, (int) $release['java_version']);
+        $release = $payload['verified_release'] ?? null;
+        if ($release === null) {
+            $release = $installedRuntime->resolve($server, $files, $wings, []);
+            $this->runtime->applyNativeCurseForgeImage($server, (int) $release['java_version']);
+            if (isset($payload['mod_policy'])) {
+                $payload['verified_release'] = $release;
+                $operation->forceFill(['payload' => $payload])->save();
+            }
+        }
+        if (isset($payload['mod_policy'])) {
+            if (!app(NativeModpackModsService::class)->reconcile($operation, $server, $files->setServer($server), $release)) {
+                return false;
+            }
+            $payload = $operation->refresh()->payload;
+            $release['managed_mods'] = array_values($payload['managed_mod_results'] ?? []);
+        }
 
         DB::transaction(function () use ($operation, $server, $release) {
             $current = Server::query()->lockForUpdate()->findOrFail($server->id);
@@ -278,6 +301,13 @@ class NativeCurseForgeInstallationService
                 'error_message' => self::FAILURE,
                 'finished_at' => now(),
             ])->save();
+            if (isset($operation->payload['mod_policy'])) {
+                BeaconOperation::query()->where('server_id', $operation->server_id)
+                    ->where('actor_key', 'native-mod-restore:' . $operation->uuid)
+                    ->whereIn('status', [BeaconOperation::STATUS_PENDING, BeaconOperation::STATUS_RUNNING])
+                    ->update(['status' => BeaconOperation::STATUS_FAILED, 'error_code' => 'interrupted_restore',
+                        'error_message' => 'The modpack restoration was interrupted.', 'finished_at' => now()]);
+            }
             Server::query()->whereKey($operation->server_id)->where('status', Server::STATUS_INSTALLING)
                 ->update(['status' => Server::STATUS_INSTALL_FAILED]);
         });

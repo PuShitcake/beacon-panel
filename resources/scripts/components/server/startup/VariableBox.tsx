@@ -6,7 +6,6 @@ import Switch from '@/components/elements/Switch';
 import FlashMessageRender from '@/components/FlashMessageRender';
 import Select from '@/components/elements/Select';
 import isEqual from 'react-fast-compare';
-import { ServerContext } from '@/state/server';
 import ModpackLookupInput from '@/components/server/startup/ModpackLookupInput';
 
 interface Props {
@@ -14,21 +13,10 @@ interface Props {
     value: string;
     readOnly: boolean;
     onChange: (variable: ServerEggVariable, value: string) => void;
-    modpackProjectLookup?: boolean;
-    modpackProjectId?: string;
-    saveControl?: React.ReactNode;
+    modpackLookupMessage?: string;
 }
 
-const VariableBox = ({
-    variable,
-    value,
-    readOnly,
-    onChange,
-    modpackProjectLookup,
-    modpackProjectId,
-    saveControl,
-}: Props) => {
-    const uuid = ServerContext.useStoreState((state) => state.server.data!.uuid);
+const VariableBox = ({ variable, value, readOnly, onChange, modpackLookupMessage }: Props) => {
     const useSwitch = variable.rules.some(
         (v) => v === 'boolean' || v === 'in:0,1' || v === 'in:1,0' || v === 'in:true,false' || v === 'in:false,true'
     );
@@ -53,14 +41,12 @@ const VariableBox = ({
             }
         >
             <FlashMessageRender byKey={`server:startup:${variable.envVariable}`} className='mb-2 md:mb-4' />
-            {modpackProjectLookup ? (
+            {modpackLookupMessage !== undefined ? (
                 <ModpackLookupInput
-                    key={uuid}
-                    uuid={uuid}
                     variable={variable}
                     value={value}
                     readOnly={readOnly}
-                    projectId={modpackProjectId}
+                    message={modpackLookupMessage}
                     onChange={(value) => onChange(variable, value)}
                 />
             ) : useSwitch ? (
@@ -98,7 +84,6 @@ const VariableBox = ({
                 />
             )}
             <p className='mt-1 text-xs text-neutral-300'>{variable.description}</p>
-            {saveControl && <div className={'mt-3'}>{saveControl}</div>}
         </TitledGreyBox>
     );
 };

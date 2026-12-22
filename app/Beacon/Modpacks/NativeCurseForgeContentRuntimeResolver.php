@@ -38,7 +38,7 @@ class NativeCurseForgeContentRuntimeResolver
             return $unavailable;
         }
         if (!is_string($hash) || !hash_equals($hash, hash('sha256', json_encode($selection, JSON_THROW_ON_ERROR)))) {
-            return ['runtime' => null, 'reason' => 'The Startup modpack selection changed. Restore the previous Project ID and File ID to manage existing add-on mods. Uninstall those mods before reinstalling or changing the modpack.'];
+            return ['runtime' => null, 'reason' => 'The Startup modpack selection changed. Reinstall the selected modpack and choose how to handle additional mods, or restore the previous Project ID and File ID to manage them.'];
         }
         $result = $operation->result ?? [];
         $game = $result['minecraft_version'] ?? null;

@@ -13,6 +13,7 @@ use Illuminate\Database\Schema\Blueprint;
 class ModpackProjectLookupTest extends TestCase
 {
     private const STARTUP = '/api/client/servers/11111111-1111-4111-8111-111111111111/startup';
+    private const REINSTALL = '/api/client/servers/11111111-1111-4111-8111-111111111111/settings/reinstall';
 
     public function setUp(): void
     {
@@ -38,6 +39,8 @@ class ModpackProjectLookupTest extends TestCase
             'server_transfers' => ['server_id', 'successful'],
             'egg_variables' => ['egg_id', 'name', 'description', 'env_variable', 'default_value', 'user_viewable', 'user_editable', 'rules'],
             'server_variables' => ['server_id', 'variable_id', 'variable_value'],
+            'beacon_content_installations' => ['server_id', 'project_type', 'destination', 'provider', 'project_id', 'project_name', 'version_id', 'filename', 'sha512', 'status', 'disabled_path', 'is_dependency'],
+            'beacon_operations' => ['server_id', 'type', 'result'],
         ] as $table => $columns) {
             Schema::create($table, function (Blueprint $schema) use ($columns) {
                 $schema->increments('id');
@@ -142,5 +145,32 @@ class ModpackProjectLookupTest extends TestCase
         $this->getJson(self::STARTUP . '/modpack?project_id=123456&file_id=latest')->assertNotFound();
         Http::assertNothingSent();
         $this->getJson(self::STARTUP . '/modpack?project_id=123456')->assertOk();
+    }
+
+    public function testReinstallModContextAndChoiceRequireTheAppropriatePermissions(): void
+    {
+        DB::table('beacon_content_installations')->insert([
+            'server_id' => 1, 'project_type' => 'mod', 'destination' => 'mods', 'provider' => 'modrinth',
+            'project_id' => 'example', 'project_name' => 'Example Mod', 'version_id' => 'v1',
+            'filename' => 'example.jar', 'status' => 'installed', 'is_dependency' => 0,
+        ]);
+        $this->authenticate(1);
+        $response = $this->getJson(self::REINSTALL . '/context')->assertOk()
+            ->assertJsonPath('data.requires_mod_policy', true)->assertJsonPath('data.can_manage_mods', true)
+            ->assertJsonPath('data.mods.0.name', 'Example Mod');
+        $revision = $response->json('data.mod_revision');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $revision);
+        $this->postJson(self::REINSTALL, ['mod_policy' => 'remove'])->assertUnprocessable();
+        DB::table('subusers')->insert(['server_id' => 1, 'user_id' => 2, 'permissions' => json_encode([Permission::ACTION_STARTUP_READ])]);
+        $this->authenticate(2);
+        $this->getJson(self::REINSTALL . '/context')->assertForbidden();
+        DB::table('subusers')->where('user_id', 2)->update(['permissions' => json_encode([Permission::ACTION_SETTINGS_REINSTALL])]);
+        $this->getJson(self::REINSTALL . '/context')->assertOk()
+            ->assertJsonPath('data.requires_mod_policy', true)->assertJsonPath('data.can_manage_mods', false)
+            ->assertJsonPath('data.mods', [])->assertJsonPath('data.mod_revision', null);
+        $this->postJson(self::REINSTALL, ['mod_policy' => 'remove', 'mod_revision' => $revision])->assertForbidden();
+        $this->authenticate(3);
+        $this->getJson(self::REINSTALL . '/context')->assertNotFound();
+        $this->assertSame(1, DB::table('beacon_content_installations')->count());
     }
 }

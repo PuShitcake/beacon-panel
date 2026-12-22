@@ -108,6 +108,9 @@ class ReconcileManagedModsForModpackService
     private function managedPath(BeaconContentInstallation $installation): string
     {
         $path = $installation->status === 'disabled' ? $installation->disabled_path : null;
+        if ($path === ".beacon/reinstall-mods/{$installation->id}.jar.disabled") {
+            return $path;
+        }
         if (is_string($path) && preg_match('#^mods/[A-Za-z0-9._+-]+\.disabled$#', $path)) {
             return $path;
         }
@@ -117,7 +120,7 @@ class ReconcileManagedModsForModpackService
 
     private function pathExists(DaemonFileRepository $files, string $path): bool
     {
-        $directory = '/' . trim(str_replace('\\', '/', dirname($path)), './');
+        $directory = '/' . ltrim(str_replace('\\', '/', dirname($path)), '/');
         $directory = $directory === '/' ? '/' : rtrim($directory, '/');
         $name = basename($path);
 

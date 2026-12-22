@@ -263,6 +263,8 @@ Route::group([
         Route::post('/sftp-alias', Client\Servers\SftpAliasController::class);
         Route::post('/rename', [Client\Servers\SettingsController::class, 'rename']);
         Route::post('/reinstall', [Client\Servers\SettingsController::class, 'reinstall']);
+        Route::get('/reinstall/context', [Client\Servers\SettingsController::class, 'reinstallContext'])
+            ->middleware('throttle:api.beacon.content');
         Route::put('/docker-image', [Client\Servers\SettingsController::class, 'dockerImage']);
     });
 });

@@ -19,6 +19,7 @@ export interface ModContext {
     provider_unavailable_reason: string | null;
     categories: Array<{ value: string; label: string }>;
     active_operation: ModOperation | null;
+    unrestored_mods?: Array<{ id: number; project_name: string; reason: string }>;
     automatic_power: boolean;
     backup_before_mutation: boolean;
 }
@@ -61,6 +62,7 @@ export interface ModInstallation {
     dependencies: string[];
     status: string;
     disabled_path: string | null;
+    archived_after_reinstall?: boolean;
 }
 
 export interface ModOperation {

@@ -13,6 +13,7 @@ use Pterodactyl\Models\BeaconContentInstallation;
 use Pterodactyl\Jobs\Beacon\ProcessModOperationJob;
 use Pterodactyl\Beacon\Content\ContentFileInventory;
 use Pterodactyl\Beacon\Content\ContentRuntimeResolver;
+use Pterodactyl\Beacon\Modpacks\NativeModpackModsService;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Pterodactyl\Beacon\Content\Providers\ModProviderRegistry;
 use Pterodactyl\Beacon\Operations\StartContentOperationService;
@@ -42,10 +43,12 @@ class BeaconModController extends ClientApiController
         $provider = $this->providerKey($request);
         $categories = [];
         $providerError = null;
-        try {
-            $categories = $this->providers->categories($provider);
-        } catch (ProviderResponseException $exception) {
-            $providerError = $exception->getMessage();
+        if (is_array($runtime) && (bool) config('beacon.mods.enabled')) {
+            try {
+                $categories = $this->providers->categories($provider);
+            } catch (ProviderResponseException $exception) {
+                $providerError = $exception->getMessage();
+            }
         }
         $active = BeaconOperation::query()
             ->where('server_id', $server->id)
@@ -70,6 +73,7 @@ class BeaconModController extends ClientApiController
             'provider_unavailable_reason' => $providerError,
             'categories' => $categories,
             'active_operation' => $active ? $this->operationData($active) : null,
+            'unrestored_mods' => (bool) config('beacon.mods.enabled') ? app(NativeModpackModsService::class)->unrestored($server) : [],
             'automatic_power' => true,
             'backup_before_mutation' => (bool) config('beacon.content.backup_before_mutation'),
         ]]);
@@ -222,14 +226,20 @@ class BeaconModController extends ClientApiController
 
     public function uninstall(BeaconModRequest $request, Server $server, int $installationId): JsonResponse
     {
-        $runtime = $this->modRuntime($server);
         $installation = $this->installation($server, $installationId);
         $remove = $this->replacementInstallations($server, $installation);
+        $archived = NativeModpackModsService::isArchived($installation);
+        if ($archived) {
+            app(NativeModpackModsService::class)->assertArchiveCleanup($server);
+            // Active dependencies may still be in use by the new pack.
+            $remove = $remove->filter(NativeModpackModsService::isArchived(...));
+        }
 
         return $this->start($request, $server, 'uninstall', [
             'action' => 'uninstall',
             'provider' => $installation->provider,
-            'runtime' => $runtime,
+            'runtime' => $archived ? null : $this->modRuntime($server),
+            ...($archived ? ['archive_only' => true] : []),
             'intent' => ['installation_id' => $installation->id],
             'installation_id' => $installation->id,
             'remove_installation_ids' => $remove->pluck('id')->all(),
@@ -245,7 +255,11 @@ class BeaconModController extends ClientApiController
 
         [$operation, $created] = DB::transaction(function () use ($request, $server, $action, $payload) {
             $current = Server::query()->whereKey($server->id)->lockForUpdate()->firstOrFail();
-            $this->runtime->assertModOperationRuntime($current, $payload['runtime']);
+            if (($payload['archive_only'] ?? false) === true) {
+                app(NativeModpackModsService::class)->assertArchiveCleanup($current);
+            } else {
+                $this->runtime->assertModOperationRuntime($current, $payload['runtime']);
+            }
             $key = $this->idempotencyKey($request);
             $actorKey = 'user:' . $request->user()->id;
             $active = BeaconOperation::query()
@@ -374,6 +388,8 @@ class BeaconModController extends ClientApiController
         return BeaconContentInstallation::query()
             ->where('server_id', $server->id)
             ->where('provider', $root->provider)
+            ->where('project_type', 'mod')
+            ->where('destination', 'mods')
             ->where(function ($query) use ($root, $orphanProjects) {
                 $query->whereKey($root->id);
                 if ($orphanProjects->isNotEmpty()) {
@@ -455,7 +471,7 @@ class BeaconModController extends ClientApiController
         return $item->only([
             'id', 'provider', 'project_id', 'project_name', 'version_id', 'version_number', 'icon_url',
             'loader', 'game_version', 'filename', 'size', 'dependencies', 'status', 'disabled_path', 'created_at', 'updated_at',
-        ]);
+        ]) + ['archived_after_reinstall' => NativeModpackModsService::isArchived($item)];
     }
 
     private function operationData(BeaconOperation $operation): array

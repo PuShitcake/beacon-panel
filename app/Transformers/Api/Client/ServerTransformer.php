@@ -15,6 +15,7 @@ use Pterodactyl\Models\BeaconOperation;
 use League\Fractal\Resource\NullResource;
 use Pterodactyl\Beacon\Minecraft\ServerSoftwareChange;
 use Pterodactyl\Services\Servers\StartupCommandService;
+use Pterodactyl\Beacon\Modpacks\NativeModpackModsService;
 use Pterodactyl\Beacon\Minecraft\ServerSoftwareCapabilityService;
 
 class ServerTransformer extends BaseClientTransformer
@@ -83,7 +84,10 @@ class ServerTransformer extends BaseClientTransformer
                 'name' => $capabilities['name'],
                 'plugins' => $capabilities['plugins'],
                 'addons' => $capabilities['addons'],
-                'mods' => $capabilities['mods'],
+                'mods' => $capabilities['mods'] || (($user->root_admin || $user->id === $server->owner_id)
+                    && (bool) config('beacon.mods.enabled')
+                    && $server->status === null
+                    && app(NativeModpackModsService::class)->unrestored($server)->isNotEmpty()),
                 'modpacks' => $capabilities['modpacks'],
                 'configuration' => $capabilities['configuration'],
             ],

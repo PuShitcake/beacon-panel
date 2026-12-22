@@ -28,7 +28,7 @@ class ReinstallServerService
      * @throws \Throwable
      * @throws DisplayException
      */
-    public function handle(Server $server, bool $legacyModpackOperation = false): Server
+    public function handle(Server $server, bool $legacyModpackOperation = false, ?string $modPolicy = null, ?string $modRevision = null): Server
     {
         if (!$server->canBeReinstalled()) {
             throw new DisplayException(trans('admin/server.exceptions.skipping_install_script'));
@@ -36,10 +36,13 @@ class ReinstallServerService
 
         // Already-dispatched picker operations retain their own finalization/rollback owner.
         if (!$legacyModpackOperation && $this->nativeCurseForge->manages($server)) {
-            $operation = $this->nativeCurseForge->begin($server, true);
+            $operation = $this->nativeCurseForge->begin($server, true, modPolicy: $modPolicy, modRevision: $modRevision);
             $this->nativeCurseForge->enqueue($operation);
 
             return $server->refresh();
+        }
+        if ($modPolicy !== null) {
+            throw new DisplayException('The server no longer uses the CurseForge Generic installation workflow. Review the server before reinstalling.');
         }
 
         return $this->connection->transaction(function () use ($server) {

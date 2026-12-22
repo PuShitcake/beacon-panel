@@ -16,6 +16,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Contracts\Events\Dispatcher;
 use Pterodactyl\Exceptions\DisplayException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Pterodactyl\Models\BeaconContentInstallation;
 use Pterodactyl\Beacon\Content\ContentPowerService;
 use Pterodactyl\Jobs\Beacon\ProcessModOperationJob;
 use Pterodactyl\Beacon\Content\ContentRuntimeResolver;
@@ -26,6 +27,7 @@ use Pterodactyl\Services\Servers\ServerDeletionService;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
 use Pterodactyl\Services\Servers\ReinstallServerService;
 use Pterodactyl\Beacon\Content\Providers\ContentProvider;
+use Pterodactyl\Beacon\Modpacks\NativeModpackModsService;
 use Pterodactyl\Repositories\Wings\DaemonPowerRepository;
 use Pterodactyl\Repositories\Wings\DaemonServerRepository;
 use Pterodactyl\Services\Servers\VariableValidatorService;
@@ -87,7 +89,7 @@ class NativeCurseForgeInstallationTest extends TestCase
     private function tables(): void
     {
         foreach ([
-            'users' => ['root_admin'],
+            'users' => ['root_admin'], 'nodes' => ['maintenance_mode'],
             'nests' => ['name'], 'eggs' => ['name', 'nest_id', 'startup', 'docker_images'],
             'allocations' => ['server_id'], 'server_transfers' => ['server_id', 'successful'],
             'egg_variables' => ['egg_id', 'env_variable'],
@@ -107,6 +109,7 @@ class NativeCurseForgeInstallationTest extends TestCase
             });
         }
         DB::table('nests')->insert(['id' => 1, 'name' => 'Beacon']);
+        DB::table('nodes')->insert(['id' => 2, 'maintenance_mode' => false]);
         DB::table('eggs')->insert(['id' => 1, 'nest_id' => 1, 'name' => 'CurseForge Generic', 'startup' => 'egg-startup', 'docker_images' => '{}']);
         DB::table('egg_variables')->insert([
             ['id' => 1, 'egg_id' => 1, 'env_variable' => 'PROJECT_ID'],
@@ -835,10 +838,268 @@ class NativeCurseForgeInstallationTest extends TestCase
             $this->lifecycle->begin($this->server(), true);
             $this->fail('Native reinstall must not overwrite managed mod files.');
         } catch (DisplayException $exception) {
-            $this->assertStringContainsString('Uninstall Beacon-managed add-on mods', $exception->getMessage());
+            $this->assertStringContainsString('Keep Mods or Remove Mods', $exception->getMessage());
         }
         $this->assertNull($this->server()->status);
         $this->assertSame(1, BeaconOperation::query()->count());
+    }
+
+    public function testNativeReinstallRejectsAStaleModChoiceBeforeChangingFiles(): void
+    {
+        $this->verifiedNativeRuntime();
+        $revision = NativeModpackModsService::revision($this->server());
+        DB::table('beacon_content_installations')->insert([
+            'server_id' => 1, 'project_type' => 'mod', 'destination' => 'mods', 'status' => 'installed',
+        ]);
+        try {
+            $this->lifecycle->begin($this->server(), true, modPolicy: 'remove', modRevision: $revision);
+            $this->fail('A stale mod selection must be rejected.');
+        } catch (DisplayException $exception) {
+            $this->assertStringContainsString('installed mods changed', $exception->getMessage());
+        }
+        $this->assertNull($this->server()->status);
+        $this->assertSame(1, DB::table('beacon_content_installations')->count());
+    }
+
+    public function testNativeReinstallKeepRestoresCompatibleModsAndReportsSkippedAndIncludedProjects(): void
+    {
+        $this->verifiedNativeRuntime();
+        $this->addReinstallMod('example-mod', 'old.jar', 'modrinth', 'old-version');
+        $this->addReinstallMod('missing-release', 'missing.jar', 'modrinth', 'old-version');
+        $this->addReinstallMod('12345', 'included.jar', 'curseforge', '12345:444');
+        $tree = $this->reinstallFiles(['mods/old.jar' => 'old bytes', 'mods/missing.jar' => 'old bytes',
+            'mods/included.jar' => 'old bytes', 'mods/manual.jar' => 'manual bytes', 'world/level.dat' => 'world bytes']);
+        $provider = \Mockery::mock(ContentProvider::class);
+        $version = array_replace($this->modVersion(), ['id' => 'new-version', 'version_type' => 'release', 'game_versions' => ['1.21.1']]);
+        $version['file']['sha512'] = hash('sha512', str_repeat('n', 20));
+        $provider->expects('versions')->with('example-mod', '1.21.1', 'forge')->andReturn([$version]);
+        $provider->expects('version')->with('new-version')->andReturn($version);
+        $provider->expects('versions')->with('missing-release', '1.21.1', 'forge')->andReturn([]);
+        app()->instance(ContentProvider::class, $provider);
+
+        $operation = $this->lifecycle->begin($this->server(), true, modPolicy: 'keep', modRevision: NativeModpackModsService::revision($this->server()));
+        $this->wings->expects('reinstall')->andReturnUsing(function () use ($tree) {
+            $this->assertArrayNotHasKey('mods/old.jar', $tree->files);
+            $this->assertArrayHasKey('mods/manual.jar', $tree->files);
+            $tree->files['client.manifest.json'] = json_encode(['minecraft' => ['version' => '1.21.1',
+                'modLoaders' => [['id' => 'forge-52.0.0', 'primary' => true]]],
+                'files' => [['projectID' => 12345, 'fileID' => 555]]]);
+            $tree->files['mods/included.jar'] = 'new pack bytes';
+        });
+        $this->assertFalse($this->process($operation));
+        $this->assertSame('disabled', BeaconContentInstallation::query()->where('project_id', 'example-mod')->firstOrFail()->status);
+        $this->lifecycle->installed($this->server(), true, true);
+        $this->wings->expects('sync');
+        for ($i = 0; $i < 3; ++$i) {
+            $this->assertFalse($this->process($operation));
+            $this->assertSame(Server::STATUS_INSTALLING, $this->server()->status);
+        }
+        $this->assertTrue($this->process($operation));
+        $this->assertNull($this->server()->status);
+        $restored = BeaconContentInstallation::query()->where('project_id', 'example-mod')->firstOrFail();
+        $this->assertSame('new-version', $restored->version_id);
+        $this->assertSame('1.21.1', $restored->game_version);
+        $this->assertSame('installed', $restored->status);
+        $this->assertSame('disabled', BeaconContentInstallation::query()->where('project_id', 'missing-release')->firstOrFail()->status);
+        $this->assertSame('disabled', BeaconContentInstallation::query()->where('project_id', '12345')->firstOrFail()->status);
+        $this->assertSame(str_repeat('n', 20), $tree->files['mods/fixture.jar']);
+        $this->assertSame('new pack bytes', $tree->files['mods/included.jar']);
+        $this->assertSame('manual bytes', $tree->files['mods/manual.jar']);
+        $this->assertSame('world bytes', $tree->files['world/level.dat']);
+        $this->assertSame(['restored', 'skipped', 'included'], array_column($operation->refresh()->result['managed_mods'], 'status'));
+        $unrestored = app(NativeModpackModsService::class)->unrestored($this->server());
+        $this->assertSame(['missing-release'], $unrestored->pluck('project_name')->all());
+        $installations = collect(app(BeaconModController::class)->index(new BeaconModRequest(), $this->server())->getData(true)['data']);
+        $this->assertFalse($installations->firstWhere('project_id', 'example-mod')['archived_after_reinstall']);
+        $this->assertTrue($installations->firstWhere('project_id', '12345')['archived_after_reinstall']);
+        $this->assertTrue($this->process($operation));
+    }
+
+    #[DataProvider('archiveRemovalCases')]
+    public function testUnrestoredModsCanBeDeletedWithoutTouchingNewPackFiles(string $loader, bool $archiveExists, bool $tampered = false): void
+    {
+        config()->set('beacon.mods.enabled', true);
+        $native = $this->verifiedNativeRuntime($loader);
+        $this->addReinstallMod('unrestored', 'old.jar', 'modrinth', 'old-version');
+        $root = BeaconContentInstallation::query()->firstOrFail();
+        $archive = ".beacon/reinstall-mods/{$root->id}.jar.disabled";
+        $root->forceFill(['status' => 'disabled', 'disabled_path' => $archive, 'dependencies' => ['active-library']])->save();
+        $this->addReinstallMod('active-library', 'library.jar', 'modrinth', 'library-version');
+        BeaconContentInstallation::query()->where('project_id', 'active-library')->update(['is_dependency' => true]);
+        $native->forceFill(['payload' => array_replace($native->payload, ['managed_mod_results' => [
+            $root->id => ['name' => 'unrestored', 'status' => 'skipped', 'reason' => 'No compatible release or beta version is available.'],
+        ]])])->save();
+        $tree = $this->reinstallFiles(['mods/old.jar' => 'new pack bytes', 'mods/library.jar' => 'library bytes', 'world/level.dat' => 'world bytes']);
+        if ($archiveExists) {
+            $tree->dirs = array_merge($tree->dirs, ['/.beacon', '/.beacon/reinstall-mods']);
+            $tree->files[$archive] = $tampered ? 'bad bytes' : 'old bytes';
+        }
+        $controller = app(BeaconModController::class);
+        $context = $controller->context(new BeaconModRequest(), $this->server())->getData(true)['data'];
+        $this->assertSame($loader === 'forge', $context['enabled']);
+        $this->assertSame([$root->id], array_column($context['unrestored_mods'], 'id'));
+        $response = $controller->uninstall($this->modRequest('DELETE'), $this->server(), $root->id);
+        $operation = BeaconOperation::query()->where('uuid', $response->getData(true)['data']['uuid'])->firstOrFail();
+        $this->assertTrue($operation->payload['archive_only']);
+        $this->assertSame([$root->id], $operation->payload['remove_installation_ids']);
+        $power = \Mockery::mock(ContentPowerService::class);
+        $prepare = \Mockery::mock(PrepareContentMutationService::class);
+        $activity = \Mockery::mock(\Pterodactyl\Services\Activity\ActivityLogService::class);
+        $activity->allows('subject')->andReturnSelf();
+        $activity->allows('property')->andReturnSelf();
+        if (!$tampered) {
+            $activity->expects('log')->andReturn(new \Pterodactyl\Models\ActivityLog());
+            \Pterodactyl\Facades\Activity::shouldReceive('event')->once()->andReturn($activity);
+        }
+        (new ProcessModOperationJob($operation->id))->handle($power, $prepare, $this->files, app(ContentRuntimeResolver::class));
+        if ($tampered) {
+            $this->assertSame('failed', $operation->refresh()->status);
+            $this->assertSame('bad bytes', $tree->files[$archive]);
+            $this->assertSame('new pack bytes', $tree->files['mods/old.jar']);
+            $this->assertNotNull($root->fresh());
+
+            return;
+        }
+        $this->assertSame('succeeded', $operation->refresh()->status);
+        $this->assertArrayNotHasKey($archive, $tree->files);
+        $this->assertSame('new pack bytes', $tree->files['mods/old.jar']);
+        $this->assertSame('library bytes', $tree->files['mods/library.jar']);
+        $this->assertSame('world bytes', $tree->files['world/level.dat']);
+        $this->assertSame(['active-library'], BeaconContentInstallation::query()->pluck('project_id')->all());
+        $context = $controller->context(new BeaconModRequest(), $this->server())->getData(true)['data'];
+        $this->assertSame([], $context['unrestored_mods']);
+    }
+
+    public static function archiveRemovalCases(): array
+    {
+        return [['forge', true], ['fabric', true], ['forge', false], ['forge', true, true]];
+    }
+
+    public function testNativeReinstallRemoveDeletesOnlyManagedArchivedFiles(): void
+    {
+        $this->verifiedNativeRuntime();
+        $this->addReinstallMod('example-mod', 'old.jar', 'modrinth', 'old-version');
+        $tree = $this->reinstallFiles(['mods/old.jar' => 'old bytes', 'mods/manual.jar' => 'manual bytes', 'world/level.dat' => 'world bytes']);
+        $operation = $this->lifecycle->begin($this->server(), true, modPolicy: 'remove');
+        $this->wings->expects('reinstall')->andReturnUsing(function () use ($tree) {
+            $tree->files['client.manifest.json'] = json_encode(['minecraft' => ['version' => '1.21.1',
+                'modLoaders' => [['id' => 'forge-52.0.0', 'primary' => true]]], 'files' => []]);
+            $tree->files['mods/old.jar'] = 'new pack bytes';
+        });
+        $this->assertFalse($this->process($operation));
+        $this->lifecycle->installed($this->server(), true, true);
+        $this->wings->expects('sync');
+        $this->assertTrue($this->process($operation));
+        $this->assertSame(0, BeaconContentInstallation::query()->count());
+        $this->assertArrayNotHasKey('.beacon/reinstall-mods/1.jar.disabled', $tree->files);
+        $this->assertSame('new pack bytes', $tree->files['mods/old.jar']);
+        $this->assertSame('manual bytes', $tree->files['mods/manual.jar']);
+        $this->assertSame('world bytes', $tree->files['world/level.dat']);
+        $this->assertSame('removed', $operation->refresh()->result['managed_mods'][0]['status']);
+    }
+
+    public function testNativeReinstallKeepRetainsArchivedModWhenNewDownloadFails(): void
+    {
+        $this->verifiedNativeRuntime();
+        $this->addReinstallMod('example-mod', 'old.jar', 'modrinth', 'old-version');
+        $tree = $this->reinstallFiles(['mods/old.jar' => 'old bytes', 'world/level.dat' => 'world bytes']);
+        $provider = \Mockery::mock(ContentProvider::class);
+        $version = array_replace($this->modVersion(), ['id' => 'new-version', 'version_type' => 'release', 'game_versions' => ['1.21.1']]);
+        // The simulated downloaded bytes intentionally fail this checksum.
+        $version['file']['sha512'] = str_repeat('b', 128);
+        $provider->expects('versions')->with('example-mod', '1.21.1', 'forge')->andReturn([$version]);
+        $provider->expects('version')->with('new-version')->andReturn($version);
+        app()->instance(ContentProvider::class, $provider);
+        $operation = $this->lifecycle->begin($this->server(), true, modPolicy: 'keep');
+        $this->wings->expects('reinstall')->andReturnUsing(function () use ($tree) {
+            $tree->files['client.manifest.json'] = json_encode(['minecraft' => ['version' => '1.21.1',
+                'modLoaders' => [['id' => 'forge-52.0.0', 'primary' => true]]], 'files' => []]);
+        });
+        $this->assertFalse($this->process($operation));
+        $this->lifecycle->installed($this->server(), true, true);
+        $this->wings->expects('sync');
+        $this->assertFalse($this->process($operation));
+        $this->assertTrue($this->process($operation));
+        $item = BeaconContentInstallation::query()->firstOrFail();
+        $this->assertSame('disabled', $item->status);
+        $this->assertSame('old bytes', $tree->files[$item->disabled_path]);
+        $this->assertArrayNotHasKey('mods/fixture.jar', $tree->files);
+        $this->assertSame('world bytes', $tree->files['world/level.dat']);
+        $this->assertSame('skipped', $operation->refresh()->result['managed_mods'][0]['status']);
+        $this->assertNull($this->server()->status);
+    }
+
+    private function addReinstallMod(string $project, string $filename, string $provider, string $version): void
+    {
+        DB::table('beacon_content_installations')->insert([
+            'server_id' => 1, 'project_type' => 'mod', 'destination' => 'mods', 'status' => 'installed',
+            'project_id' => $project, 'project_name' => $project, 'version_id' => $version, 'provider' => $provider,
+            'filename' => $filename, 'size' => strlen('old bytes'), 'sha512' => hash('sha512', 'old bytes'),
+            'loader' => 'forge', 'game_version' => '1.20.1', 'is_dependency' => false, 'dependencies' => '[]',
+        ]);
+    }
+
+    private function reinstallFiles(array $initial): object
+    {
+        $tree = (object) ['files' => $initial, 'dirs' => ['/', '/mods', '/world']];
+        $this->wings->allows('setServer')->andReturnSelf();
+        $this->wings->allows('getDetails')->andReturn(['state' => 'offline']);
+        $this->files->allows('setServer')->andReturnSelf();
+        $this->files->allows('getDirectory')->andReturnUsing(function ($dir) use ($tree) {
+            $entries = [];
+            foreach ($tree->dirs as $path) {
+                if ($path !== '/' && str_replace('\\', '/', dirname($path)) === $dir) {
+                    $entries[] = ['name' => basename($path), 'file' => false, 'symlink' => false];
+                }
+            }
+            foreach ($tree->files as $path => $bytes) {
+                if (str_replace('\\', '/', dirname('/' . $path)) === $dir) {
+                    $entries[] = ['name' => basename($path), 'file' => true, 'symlink' => false, 'size' => strlen($bytes)];
+                }
+            }
+
+            return $entries;
+        });
+        $this->files->allows('createDirectory')->andReturnUsing(function ($name, $dir) use ($tree) {
+            $tree->dirs[] = rtrim($dir, '/') . '/' . $name;
+
+            return new \GuzzleHttp\Psr7\Response(204);
+        });
+        $this->files->allows('getFileHashes')->andReturnUsing(function ($path) use ($tree) {
+            $bytes = $tree->files[ltrim($path, '/')];
+
+            return ['size' => strlen($bytes), 'sha1' => sha1($bytes), 'sha512' => hash('sha512', $bytes)];
+        });
+        $this->files->allows('getContent')->andReturnUsing(fn ($path) => $tree->files[ltrim($path, '/')]);
+        $this->files->allows('renameFiles')->andReturnUsing(function ($root, $moves) use ($tree) {
+            foreach ($moves as $move) {
+                $this->assertArrayHasKey($move['from'], $tree->files);
+                $this->assertArrayNotHasKey($move['to'], $tree->files);
+                $tree->files[$move['to']] = $tree->files[$move['from']];
+                unset($tree->files[$move['from']]);
+            }
+
+            return new \GuzzleHttp\Psr7\Response(204);
+        });
+        $this->files->allows('deleteFiles')->andReturnUsing(function ($root, $names) use ($tree) {
+            foreach ($names as $name) {
+                $path = trim($root . '/' . $name, '/');
+                foreach (array_keys($tree->files) as $file) {
+                    if ($file === $path || str_starts_with($file, $path . '/')) {
+                        unset($tree->files[$file]);
+                    }
+                }
+            }
+
+            return new \GuzzleHttp\Psr7\Response(204);
+        });
+        $this->files->allows('pull')->andReturnUsing(function ($url, $dir, $options) use ($tree) {
+            $tree->files[trim($dir, '/') . '/' . $options['filename']] = str_repeat('n', 20);
+
+            return new \GuzzleHttp\Psr7\Response(204);
+        });
+
+        return $tree;
     }
 
     private function modRequest(string $method, array $input = [], string $key = 'mod-test-key'): BeaconModRequest
@@ -994,7 +1255,7 @@ class NativeCurseForgeInstallationTest extends TestCase
         (new ProcessModOperationJob($operation->id))->handle($power, $prepare, $this->files, app(ContentRuntimeResolver::class));
         $this->assertSame('succeeded', $operation->refresh()->status, json_encode($diagnostics));
         $this->assertTrue($present);
-        $installation = \Pterodactyl\Models\BeaconContentInstallation::query()->firstOrFail();
+        $installation = BeaconContentInstallation::query()->firstOrFail();
         $this->assertSame('forge', $installation->loader);
         $this->assertSame($provider, $installation->provider);
         $this->assertSame(str_repeat('a', 128), $installation->sha512);

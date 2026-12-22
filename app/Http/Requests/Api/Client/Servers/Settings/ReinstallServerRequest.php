@@ -11,4 +11,12 @@ class ReinstallServerRequest extends ClientApiRequest
     {
         return Permission::ACTION_SETTINGS_REINSTALL;
     }
+
+    public function rules(): array
+    {
+        return [
+            'mod_policy' => 'sometimes|required|string|in:keep,remove',
+            'mod_revision' => ['required_with:mod_policy', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+        ];
+    }
 }

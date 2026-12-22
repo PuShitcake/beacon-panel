@@ -8,8 +8,11 @@ use Illuminate\Http\JsonResponse;
 use Pterodactyl\Facades\Activity;
 use Pterodactyl\Repositories\Eloquent\ServerRepository;
 use Pterodactyl\Services\Servers\ReinstallServerService;
+use Pterodactyl\Beacon\Modpacks\NativeModpackModsService;
 use Pterodactyl\Http\Controllers\Api\Client\ClientApiController;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Pterodactyl\Beacon\Modpacks\NativeCurseForgeInstallationService;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Pterodactyl\Http\Requests\Api\Client\Servers\Settings\RenameServerRequest;
 use Pterodactyl\Http\Requests\Api\Client\Servers\Settings\SetDockerImageRequest;
 use Pterodactyl\Http\Requests\Api\Client\Servers\Settings\ReinstallServerRequest;
@@ -63,11 +66,24 @@ class SettingsController extends ClientApiController
      */
     public function reinstall(ReinstallServerRequest $request, Server $server): JsonResponse
     {
-        $this->reinstallServerService->handle($server);
+        $policy = $request->input('mod_policy');
+        if ($policy !== null && !$request->user()->root_admin && $server->owner_id !== $request->user()->id) {
+            throw new AccessDeniedHttpException('Only the server owner or an administrator can manage additional mods.');
+        }
+        $this->reinstallServerService->handle($server, modPolicy: $policy, modRevision: $request->input('mod_revision'));
 
-        Activity::event('server:reinstall')->log();
+        Activity::event('server:reinstall')->property('mod_policy', $policy)->log();
 
         return new JsonResponse([], Response::HTTP_ACCEPTED);
+    }
+
+    public function reinstallContext(ReinstallServerRequest $request, Server $server, NativeCurseForgeInstallationService $native, NativeModpackModsService $mods): JsonResponse
+    {
+        $canManage = $request->user()->root_admin || $server->owner_id === $request->user()->id;
+
+        return new JsonResponse(['data' => $native->manages($server)
+            ? $mods->context($server, $canManage)
+            : ['requires_mod_policy' => false, 'can_manage_mods' => $canManage, 'mods' => []]]);
     }
 
     /**

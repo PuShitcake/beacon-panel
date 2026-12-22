@@ -19,14 +19,17 @@ class FinalizeNativeCurseForgeInstallationJob implements ShouldQueue
     public int $tries = 900;
     public int $timeout = 60;
 
-    public function __construct(public int $operationId)
+    public function __construct(public int $operationId, bool $restoreMods = false)
     {
         $this->queue = 'standard';
+        if ($restoreMods) {
+            $this->timeout = 900;
+        }
     }
 
     public function middleware(): array
     {
-        return [(new WithoutOverlapping('native-modpack:' . $this->operationId))->releaseAfter(10)->expireAfter(75)];
+        return [(new WithoutOverlapping('native-modpack:' . $this->operationId))->releaseAfter(10)->expireAfter($this->timeout + 15)];
     }
 
     public function handle(

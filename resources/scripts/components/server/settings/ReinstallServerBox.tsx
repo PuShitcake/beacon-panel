@@ -1,23 +1,31 @@
 import React, { useEffect, useState } from 'react';
 import { ServerContext } from '@/state/server';
 import TitledGreyBox from '@/components/elements/TitledGreyBox';
-import reinstallServer from '@/api/server/reinstallServer';
+import reinstallServer, {
+    getReinstallContext,
+    ModReinstallPolicy,
+    ReinstallContext,
+} from '@/api/server/reinstallServer';
 import { Actions, useStoreActions } from 'easy-peasy';
 import { ApplicationStore } from '@/state';
 import { httpErrorToHuman } from '@/api/http';
 import tw from 'twin.macro';
 import { Button } from '@/components/elements/button/index';
 import { Dialog } from '@/components/elements/dialog';
+import ReinstallModsDialog from '@/components/server/settings/ReinstallModsDialog';
 
 export default () => {
     const uuid = ServerContext.useStoreState((state) => state.server.data!.uuid);
     const skipScripts = ServerContext.useStoreState((state) => state.server.data!.skipScripts);
     const [modalVisible, setModalVisible] = useState(false);
+    const [checking, setChecking] = useState(false);
+    const [modContext, setModContext] = useState<ReinstallContext>();
     const { addFlash, clearFlashes } = useStoreActions((actions: Actions<ApplicationStore>) => actions.flashes);
 
-    const reinstall = () => {
+    const reinstall = (policy?: ModReinstallPolicy, revision?: string) => {
         clearFlashes('settings');
-        reinstallServer(uuid)
+        setChecking(true);
+        reinstallServer(uuid, policy, revision)
             .then(() => {
                 addFlash({
                     key: 'settings',
@@ -30,7 +38,29 @@ export default () => {
 
                 addFlash({ key: 'settings', type: 'error', message: httpErrorToHuman(error) });
             })
-            .then(() => setModalVisible(false));
+            .then(() => {
+                setModalVisible(false);
+                setChecking(false);
+            });
+    };
+
+    const checkMods = async () => {
+        if (checking) return;
+        setModalVisible(false);
+        setChecking(true);
+        clearFlashes('settings');
+        try {
+            const context = await getReinstallContext(uuid);
+            if (context.requires_mod_policy) {
+                setModContext(context);
+                setChecking(false);
+            } else {
+                reinstall();
+            }
+        } catch (error) {
+            addFlash({ key: 'settings', type: 'error', message: httpErrorToHuman(error) });
+            setChecking(false);
+        }
     };
 
     useEffect(() => {
@@ -55,11 +85,21 @@ export default () => {
                 title={'Confirm server reinstallation'}
                 confirm={'Yes, reinstall server'}
                 onClose={() => setModalVisible(false)}
-                onConfirmed={reinstall}
+                onConfirmed={() => void checkMods()}
             >
                 Your server will be stopped and some files may be deleted or modified during this process, are you sure
                 you wish to continue?
             </Dialog.Confirm>
+            <ReinstallModsDialog
+                context={modContext}
+                onClose={() => setModContext(undefined)}
+                onSelect={(policy) => {
+                    const revision = modContext?.mod_revision;
+                    if (!revision || !modContext?.can_manage_mods) return;
+                    setModContext(undefined);
+                    reinstall(policy, revision);
+                }}
+            />
             <p css={tw`text-sm`}>
                 Reinstalling your server will stop it, and then re-run the installation script that initially set it
                 up.&nbsp;
@@ -69,8 +109,12 @@ export default () => {
                 </strong>
             </p>
             <div css={tw`mt-6 text-right`}>
-                <Button.Danger variant={Button.Variants.Secondary} onClick={() => setModalVisible(true)}>
-                    Reinstall Server
+                <Button.Danger
+                    variant={Button.Variants.Secondary}
+                    disabled={checking}
+                    onClick={() => setModalVisible(true)}
+                >
+                    {checking ? 'Checking...' : 'Reinstall Server'}
                 </Button.Danger>
             </div>
         </TitledGreyBox>

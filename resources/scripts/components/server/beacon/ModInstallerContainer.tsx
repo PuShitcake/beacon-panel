@@ -37,7 +37,10 @@ import {
 } from '@/api/server/beacon/mods';
 
 type ModalMode = 'install' | 'update';
-type PendingAction = { action: 'reinstall' | 'uninstall'; installation: ModInstallation };
+type PendingAction = {
+    action: 'reinstall' | 'uninstall' | 'remove-archived';
+    installation: Pick<ModInstallation, 'id'>;
+};
 const POLL_INTERVAL = 5000;
 const wait = (milliseconds: number) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 
@@ -53,6 +56,7 @@ const retryablePollError = (error: unknown) => {
 const ModInstallerContainer = () => {
     const server = ServerContext.useStoreState((state) => state.server.data!);
     const serverStatus = ServerContext.useStoreState((state) => state.status.value);
+    const getServer = ServerContext.useStoreActions((actions) => actions.server.getServer);
     const { clearFlashes, clearAndAddHttpError, addFlash } = useFlash();
     const [context, setContext] = useState<ModContext>();
     const [provider, setProvider] = useState<ModProvider>('curseforge');
@@ -81,6 +85,8 @@ const ModInstallerContainer = () => {
     const [working, setWorking] = useState(false);
     const visibleVersions = visibleContentVersions(versions, !hideBeta);
     const operationInProgress = active?.status === 'pending' || active?.status === 'running';
+    const unrestoredMods = context?.unrestored_mods ?? [];
+    const installedMods = installations.filter((item) => !item.archived_after_reinstall);
     const fileInventory = useContentFileInventory(
         server.uuid,
         'mods',
@@ -179,7 +185,10 @@ const ModInstallerContainer = () => {
                 failures = 0;
                 setActive(operation);
                 if (!['pending', 'running'].includes(operation.status)) {
-                    await reload();
+                    const nextContext = await reload();
+                    if (!nextContext.enabled && !nextContext.unrestored_mods?.length) {
+                        await getServer(server.uuid).catch(() => undefined);
+                    }
                     addFlash({
                         key: 'beacon-mods',
                         type: operation.status === 'succeeded' ? 'success' : 'error',
@@ -327,6 +336,7 @@ const ModInstallerContainer = () => {
                     ? await reinstallMod(server.uuid, current.installation.id)
                     : await uninstallMod(server.uuid, current.installation.id);
             await awaitOperation(operation);
+            if (current.action === 'remove-archived') await getServer(server.uuid).catch(() => undefined);
             addFlash({ key: 'beacon-mods', type: 'success', message: 'Mod operation completed.' });
         } catch (error) {
             clearAndAddHttpError({ key: 'beacon-mods', error });
@@ -424,8 +434,20 @@ const ModInstallerContainer = () => {
                 </div>
             </Modal>
             <Dialog.Confirm
-                title={pendingAction?.action === 'reinstall' ? 'Reinstall this mod?' : 'Uninstall this mod?'}
-                confirm={pendingAction?.action === 'reinstall' ? 'Reinstall mod' : 'Uninstall mod'}
+                title={
+                    pendingAction?.action === 'remove-archived'
+                        ? 'Delete this mod?'
+                        : pendingAction?.action === 'reinstall'
+                        ? 'Reinstall this mod?'
+                        : 'Uninstall this mod?'
+                }
+                confirm={
+                    pendingAction?.action === 'remove-archived'
+                        ? 'Delete mod'
+                        : pendingAction?.action === 'reinstall'
+                        ? 'Reinstall mod'
+                        : 'Uninstall mod'
+                }
                 open={pendingAction !== null}
                 onConfirmed={confirmAction}
                 onClose={() => setPendingAction(null)}
@@ -436,13 +458,55 @@ const ModInstallerContainer = () => {
                     className={'!w-8 !h-8 !mr-3'}
                 />
                 <p className={'text-sm text-gray-200 leading-relaxed'}>
-                    {serverStatus === 'running' || serverStatus === 'starting'
+                    {pendingAction?.action === 'remove-archived'
+                        ? 'The archived mod and its unused archived dependencies will be deleted.'
+                        : serverStatus === 'running' || serverStatus === 'starting'
                         ? 'The server is running. The installer will stop it, apply the change, and start it again.'
                         : pendingAction?.action === 'reinstall'
                         ? 'The installer will download and reinstall the selected mod.'
                         : 'The installer will remove this mod and any dependencies that other mods installed through this panel no longer need.'}
                 </p>
             </Dialog.Confirm>
+
+            {unrestoredMods.length > 0 && (
+                <ContentBox title={'Mods not restored'} css={tw`mb-6`} showLoadingOverlay={working}>
+                    {unrestoredMods.map((mod) => (
+                        <div
+                            key={mod.id}
+                            css={tw`flex items-center justify-between gap-3 py-3 border-b border-neutral-600 last:border-0`}
+                        >
+                            <div css={tw`min-w-0`}>
+                                <p css={tw`text-sm text-neutral-100 break-words`}>{mod.project_name}</p>
+                                <p css={tw`text-xs text-yellow-300 mt-1`}>{mod.reason}</p>
+                            </div>
+                            <Button
+                                type={'button'}
+                                color={'red'}
+                                size={'xsmall'}
+                                disabled={working || operationInProgress}
+                                onClick={() => setPendingAction({ action: 'remove-archived', installation: mod })}
+                            >
+                                Delete
+                            </Button>
+                        </div>
+                    ))}
+                </ContentBox>
+            )}
+
+            {active && operationInProgress && (
+                <ContentBox title={'Mod operation in progress'} css={tw`mb-6`}>
+                    <div css={tw`flex items-center justify-between text-sm text-neutral-200 mb-2`}>
+                        <span>{active.progress?.message || 'Waiting for the worker.'}</span>
+                        <span>{active.progress?.percent || 0}%</span>
+                    </div>
+                    <div css={tw`h-2 bg-neutral-700 rounded overflow-hidden`}>
+                        <div
+                            css={tw`h-full bg-blue-500 transition-all`}
+                            style={{ width: `${active.progress?.percent || 0}%` }}
+                        />
+                    </div>
+                </ContentBox>
+            )}
 
             {!context?.enabled ? (
                 <ContentBox title={'Mod Installer unavailable'}>
@@ -452,29 +516,14 @@ const ModInstallerContainer = () => {
                 </ContentBox>
             ) : (
                 <div css={tw`space-y-6`}>
-                    {active && operationInProgress && (
-                        <ContentBox title={'Mod operation in progress'}>
-                            <div css={tw`flex items-center justify-between text-sm text-neutral-200 mb-2`}>
-                                <span>{active.progress?.message || 'Waiting for the worker.'}</span>
-                                <span>{active.progress?.percent || 0}%</span>
-                            </div>
-                            <div css={tw`h-2 bg-neutral-700 rounded overflow-hidden`}>
-                                <div
-                                    css={tw`h-full bg-blue-500 transition-all`}
-                                    style={{ width: `${active.progress?.percent || 0}%` }}
-                                />
-                            </div>
-                        </ContentBox>
-                    )}
-
                     <ContentBox title={'Installed mods'} showLoadingOverlay={working}>
                         {fileInventory.unavailable && (
                             <p css={tw`text-sm text-neutral-300 mb-2`}>Could not read server files.</p>
                         )}
-                        {installations.length === 0 ? (
+                        {installedMods.length === 0 ? (
                             <p css={tw`text-sm text-neutral-300`}>No mods installed through this panel.</p>
                         ) : (
-                            installations.map((item) => (
+                            installedMods.map((item) => (
                                 <div
                                     key={item.id}
                                     css={tw`flex flex-col md:flex-row md:items-center justify-between gap-3 py-3 border-b border-neutral-600 last:border-0`}

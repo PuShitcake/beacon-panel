@@ -13,6 +13,7 @@ use Pterodactyl\Beacon\Content\ContentPowerService;
 use Pterodactyl\Beacon\Content\ContentRuntimeResolver;
 use Pterodactyl\Beacon\Operations\PublicOperationError;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
+use Pterodactyl\Beacon\Modpacks\NativeModpackModsService;
 use Pterodactyl\Beacon\Content\PrepareContentMutationService;
 use Pterodactyl\Beacon\Content\Providers\CurseForgeModProvider;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -53,6 +54,12 @@ class ProcessModOperationJob implements ShouldQueue
         ])->save();
 
         try {
+            if ($operation->type === 'mod.uninstall' && data_get($operation->payload, 'archive_only') === true) {
+                $result = app(NativeModpackModsService::class)->removeArchives($operation, $server, $files->setServer($server));
+                $this->complete($operation, $server, $result, false);
+
+                return;
+            }
             if (data_get($operation->payload, 'phase') === 'wait_start') {
                 if (!$power->waitForRestart($operation, $server)) {
                     $this->release(5);
@@ -107,10 +114,12 @@ class ProcessModOperationJob implements ShouldQueue
         }
     }
 
-    private function install(
+    /** Shared verified file mutation; callers must have exclusive access to the offline server. */
+    public function install(
         BeaconOperation $operation,
         Server $server,
         DaemonFileRepository $files,
+        bool $nativeRestore = false,
     ): array {
         $payload = $operation->payload;
         $provider = $payload['provider'] ?? 'modrinth';
@@ -142,13 +151,20 @@ class ProcessModOperationJob implements ShouldQueue
         if (count($replaceIds) !== $replace->count()) {
             throw new ConflictHttpException('One or more managed mod records changed before the operation started.');
         }
+        // Native reinstall has already archived these files outside mods. Keep their bytes
+        // intact until the new installation is committed; only replace their database rows.
+        if ($nativeRestore && $replace->contains(fn ($item) => $item->status !== 'disabled'
+            || $item->disabled_path !== ".beacon/reinstall-mods/{$item->id}.jar.disabled")) {
+            throw new ConflictHttpException('An archived mod record changed before restoration.');
+        }
+        $replaceFiles = $nativeRestore ? collect() : $replace;
 
         $this->ensureDirectory($files, '.beacon', '/');
         $this->ensureDirectory($files, 'mods', '/');
         $stageName = 'mod-stage-' . $operation->uuid;
         $rollbackName = 'mod-rollback-' . $operation->uuid;
         $this->ensureDirectory($files, $stageName, '/.beacon');
-        if ($replace->isNotEmpty()) {
+        if ($replaceFiles->isNotEmpty()) {
             $this->ensureDirectory($files, $rollbackName, '/.beacon');
         }
 
@@ -161,6 +177,7 @@ class ProcessModOperationJob implements ShouldQueue
 
         $movedOld = false;
         $movedNew = false;
+        $nativeAttempts = [];
         try {
             $downloadUrls = [];
             foreach ($plan as $index => $item) {
@@ -193,17 +210,27 @@ class ProcessModOperationJob implements ShouldQueue
                 $item['sha512'] = $hashes['sha512'];
             }
             unset($item);
-            if ($replace->isNotEmpty()) {
-                $files->renameFiles('/', $replace->map(fn (BeaconContentInstallation $item) => [
+            if ($replaceFiles->isNotEmpty()) {
+                $files->renameFiles('/', $replaceFiles->map(fn (BeaconContentInstallation $item) => [
                     'from' => $this->managedPath($item),
                     'to' => ".beacon/{$rollbackName}/{$item->filename}",
-                ])->all());
+                ])->values()->all());
                 $movedOld = true;
             }
-            $files->renameFiles('/', collect($plan)->map(fn (array $item) => [
-                'from' => ".beacon/{$stageName}/{$item['filename']}",
-                'to' => 'mods/' . $item['filename'],
-            ])->all());
+            if ($nativeRestore) {
+                foreach ($plan as $item) {
+                    $nativeAttempts[] = $item;
+                    $files->renameFiles('/', [[
+                        'from' => ".beacon/{$stageName}/{$item['filename']}",
+                        'to' => 'mods/' . $item['filename'],
+                    ]]);
+                }
+            } else {
+                $files->renameFiles('/', collect($plan)->map(fn (array $item) => [
+                    'from' => ".beacon/{$stageName}/{$item['filename']}",
+                    'to' => 'mods/' . $item['filename'],
+                ])->all());
+            }
             $movedNew = true;
             $this->assertFilesMatch($files, '/mods', $plan, 'final installation');
 
@@ -242,16 +269,29 @@ class ProcessModOperationJob implements ShouldQueue
         } catch (\Throwable $exception) {
             $rollbackFailed = false;
             try {
-                if ($movedNew) {
+                if ($nativeRestore && $nativeAttempts !== []) {
+                    $entries = collect($files->getDirectory('/mods'))->keyBy('name');
+                    foreach ($nativeAttempts as $item) {
+                        if (!$entries->has($item['filename'])) {
+                            continue;
+                        }
+                        $this->assertFilesMatch($files, '/mods', [$item], 'rollback');
+                        $hashes = $files->getFileHashes('/mods/' . $item['filename'], $item['size']);
+                        if ($hashes['size'] !== $item['size'] || !hash_equals($item['sha512'], $hashes['sha512'])) {
+                            throw new \RuntimeException('A restored mod file changed before rollback.');
+                        }
+                        $files->deleteFiles('/mods', [$item['filename']]);
+                    }
+                } elseif ($movedNew) {
                     $files->deleteFiles('/mods', $filenames->all());
                 }
                 if ($movedOld) {
-                    $files->renameFiles('/', $replace->map(fn (BeaconContentInstallation $item) => [
+                    $files->renameFiles('/', $replaceFiles->map(fn (BeaconContentInstallation $item) => [
                         'from' => ".beacon/{$rollbackName}/{$item->filename}",
                         'to' => $this->managedPath($item),
-                    ])->all());
+                    ])->values()->all());
                 }
-                $files->deleteFiles('/.beacon', array_filter([$stageName, $replace->isNotEmpty() ? $rollbackName : null]));
+                $files->deleteFiles('/.beacon', array_filter([$stageName, $replaceFiles->isNotEmpty() ? $rollbackName : null]));
             } catch (\Throwable $rollbackException) {
                 PublicOperationError::report($rollbackException, 'mod.rollback', $this->operationId);
                 $rollbackFailed = true;
@@ -264,7 +304,7 @@ class ProcessModOperationJob implements ShouldQueue
         }
 
         try {
-            $files->deleteFiles('/.beacon', array_filter([$stageName, $replace->isNotEmpty() ? $rollbackName : null]));
+            $files->deleteFiles('/.beacon', array_filter([$stageName, $replaceFiles->isNotEmpty() ? $rollbackName : null]));
         } catch (\Throwable $exception) {
             PublicOperationError::report($exception, 'mod.file_change', $this->operationId);
         }
@@ -357,6 +397,9 @@ class ProcessModOperationJob implements ShouldQueue
     private function managedPath(BeaconContentInstallation $installation): string
     {
         $path = $installation->status === 'disabled' ? $installation->disabled_path : null;
+        if ($path === ".beacon/reinstall-mods/{$installation->id}.jar.disabled") {
+            return $path;
+        }
         if (is_string($path) && preg_match('#^mods/[A-Za-z0-9._+-]+\.disabled$#', $path)) {
             return $path;
         }
@@ -366,7 +409,7 @@ class ProcessModOperationJob implements ShouldQueue
 
     private function pathExists(DaemonFileRepository $files, string $path): bool
     {
-        $directory = '/' . trim(str_replace('\\', '/', dirname($path)), './');
+        $directory = '/' . ltrim(str_replace('\\', '/', dirname($path)), '/');
         $directory = $directory === '/' ? '/' : rtrim($directory, '/');
         $name = basename($path);
 
