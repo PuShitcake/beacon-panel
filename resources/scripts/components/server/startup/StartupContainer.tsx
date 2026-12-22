@@ -15,9 +15,19 @@ import Input from '@/components/elements/Input';
 import setSelectedDockerImage from '@/api/server/setSelectedDockerImage';
 import InputSpinner from '@/components/elements/InputSpinner';
 import useFlash from '@/plugins/useFlash';
+import { Button } from '@/components/elements/button/index';
+import { usePermissions } from '@/plugins/usePermissions';
+import { ServerEggVariable } from '@/api/server/types';
+import updateStartupVariable from '@/api/server/updateStartupVariable';
+
+const modpackVariableNames = ['PROJECT_ID', 'VERSION'];
 
 const StartupContainer = () => {
     const [loading, setLoading] = useState(false);
+    const [drafts, setDrafts] = useState<Map<string, string>>(new Map());
+    const [saving, setSaving] = useState<string>();
+    const [saveStatus, setSaveStatus] = useState<Record<string, 'saved' | 'failed' | undefined>>({});
+    const [canEdit] = usePermissions(['startup.update']);
     const { clearFlashes, clearAndAddHttpError } = useFlash();
 
     const uuid = ServerContext.useStoreState((state) => state.server.data!.uuid);
@@ -35,6 +45,105 @@ const StartupContainer = () => {
         ...variables,
         dockerImages: { [variables.dockerImage]: variables.dockerImage },
     });
+    const variableValue = (variable: ServerEggVariable) =>
+        drafts.get(variable.envVariable) ?? variable.serverValue ?? variable.defaultValue;
+    const projectVariable = data?.variables.find((variable) => variable.envVariable === 'PROJECT_ID');
+    const modpackProjectId = projectVariable ? variableValue(projectVariable) : '';
+    const modpackLookup = data?.modpackProjectLookup === true;
+    const isModpackVariable = (variable: ServerEggVariable) =>
+        modpackLookup && modpackVariableNames.includes(variable.envVariable);
+    const changedVariables = (data?.variables ?? []).filter(
+        (variable) => variable.isEditable && variableValue(variable) !== (variable.serverValue ?? variable.defaultValue)
+    );
+    const otherChanges = changedVariables.filter((variable) => !isModpackVariable(variable));
+
+    const updateDraft = useCallback(
+        (variable: ServerEggVariable, value: string) => {
+            setDrafts((current) => {
+                const next = new Map(current);
+                if (value === (variable.serverValue ?? variable.defaultValue)) {
+                    next.delete(variable.envVariable);
+                } else {
+                    next.set(variable.envVariable, value);
+                }
+                return next;
+            });
+            const scope =
+                modpackLookup && modpackVariableNames.includes(variable.envVariable) ? variable.envVariable : 'group';
+            setSaveStatus((current) => ({ ...current, [scope]: undefined }));
+            clearFlashes(`server:startup:${variable.envVariable}`);
+        },
+        [clearFlashes, modpackLookup]
+    );
+
+    const saveVariables = async (scope: string, changes: ServerEggVariable[]) => {
+        if (!canEdit || saving || !changes.length) return;
+
+        setSaving(scope);
+        setSaveStatus((current) => ({ ...current, [scope]: undefined }));
+        try {
+            for (const variable of changes) {
+                const flashKey = `server:startup:${variable.envVariable}`;
+                clearFlashes(flashKey);
+                try {
+                    const [response, invocation] = await updateStartupVariable(
+                        uuid,
+                        variable.envVariable,
+                        variableValue(variable)
+                    );
+                    await mutate(
+                        (current) => ({
+                            ...current,
+                            invocation,
+                            variables: current.variables.map((v) =>
+                                v.envVariable === response.envVariable
+                                    ? { ...response, serverValue: response.serverValue ?? '' }
+                                    : v
+                            ),
+                        }),
+                        false
+                    );
+                    setDrafts((current) => {
+                        const next = new Map(current);
+                        next.delete(variable.envVariable);
+                        return next;
+                    });
+                } catch (error) {
+                    clearAndAddHttpError({ key: flashKey, error });
+                    setSaveStatus((current) => ({ ...current, [scope]: 'failed' }));
+                    return;
+                }
+            }
+            setSaveStatus((current) => ({ ...current, [scope]: 'saved' }));
+        } finally {
+            setSaving(undefined);
+        }
+    };
+
+    const renderSaveControl = (scope: string, changes: ServerEggVariable[], label: string) => (
+        <div css={tw`flex flex-wrap items-center justify-end gap-3`}>
+            <span role={'status'} css={tw`text-sm text-neutral-300`}>
+                {saveStatus[scope] === 'failed'
+                    ? scope === 'group'
+                        ? 'Some changes could not be saved.'
+                        : 'Could not save changes.'
+                    : changes.length
+                    ? 'Unsaved changes'
+                    : saveStatus[scope] === 'saved'
+                    ? 'Changes saved.'
+                    : ''}
+            </span>
+            <Button
+                type={'button'}
+                aria-label={label}
+                aria-busy={saving === scope}
+                disabled={!!saving || !changes.length}
+                onClick={() => saveVariables(scope, changes)}
+            >
+                {saving === scope ? 'Saving...' : 'Save'}
+            </Button>
+        </div>
+    );
 
     const setServerFromState = ServerContext.useStoreActions((actions) => actions.server.setServerFromState);
     const isCustomImage =
@@ -87,10 +196,10 @@ const StartupContainer = () => {
         <ServerContentBlock title={'Startup Settings'} showFlashKey={'startup:image'}>
             {software === 'curseforge' && (
                 <p css={tw`mb-6 text-sm text-neutral-300`}>
-                    Enter the Modpack Project ID and Modpack File ID below. Use latest for the latest file. After
-                    changing these values, use Reinstall Server in Settings to install the selected pack. Saving a
-                    variable alone does not install it. Reinstall may overwrite files; create a backup first. The Java
-                    image is selected automatically after installation and verified before automatic startup.
+                    Enter the Modpack Project ID and Modpack File ID below. Use latest for the latest file. Save each
+                    changed ID, then use Reinstall Server in Settings to install the selected pack. Reinstall may
+                    overwrite files; create a backup first. The Java image is selected automatically after installation
+                    and verified before automatic startup.
                 </p>
             )}
             <div css={tw`md:flex`}>
@@ -132,10 +241,33 @@ const StartupContainer = () => {
                     )}
                 </TitledGreyBox>
             </div>
-            <h3 css={tw`mt-8 mb-2 text-2xl`}>Variables</h3>
+            <div css={tw`mt-8 mb-2 flex flex-wrap items-center justify-between gap-3`}>
+                <h3 css={tw`text-2xl`}>Variables</h3>
+                {canEdit &&
+                    data.variables.some((variable) => variable.isEditable && !isModpackVariable(variable)) &&
+                    renderSaveControl('group', otherChanges, 'Save')}
+            </div>
             <div css={tw`grid gap-8 md:grid-cols-2`}>
                 {data.variables.map((variable) => (
-                    <VariableBox key={variable.envVariable} variable={variable} />
+                    <VariableBox
+                        key={variable.envVariable}
+                        variable={variable}
+                        value={variableValue(variable)}
+                        readOnly={!canEdit || !variable.isEditable || !!saving}
+                        onChange={updateDraft}
+                        modpackProjectLookup={isModpackVariable(variable)}
+                        modpackProjectId={variable.envVariable === 'VERSION' ? modpackProjectId : undefined}
+                        saveControl={
+                            canEdit &&
+                            variable.isEditable &&
+                            isModpackVariable(variable) &&
+                            renderSaveControl(
+                                variable.envVariable,
+                                changedVariables.filter((changed) => changed.envVariable === variable.envVariable),
+                                `Save ${variable.name}`
+                            )
+                        }
+                    />
                 ))}
             </div>
         </ServerContentBlock>

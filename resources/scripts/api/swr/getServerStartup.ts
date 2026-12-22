@@ -7,6 +7,7 @@ interface Response {
     invocation: string;
     variables: ServerEggVariable[];
     dockerImages: Record<string, string>;
+    modpackProjectLookup?: boolean;
 }
 
 export default (uuid: string, initialData?: Response | null, config?: ConfigInterface<Response>) =>
@@ -21,6 +22,7 @@ export default (uuid: string, initialData?: Response | null, config?: ConfigInte
                 variables,
                 invocation: data.meta.startup_command,
                 dockerImages: data.meta.docker_images || {},
+                modpackProjectLookup: data.meta.modpack_project_lookup === true,
             };
         },
         { initialData: initialData || undefined, errorRetryCount: 3, ...(config || {}) }

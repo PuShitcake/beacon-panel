@@ -45,6 +45,11 @@ class CreateServerController extends Controller
 
         \JavaScript::put([
             'nodeData' => $this->nodeRepository->getNodesForServerCreation(),
+            'modpackProjectLookup' => [
+                'url' => route('admin.servers.new.modpack', [], false),
+                'nest' => config('beacon.modpacks.nest.name'),
+                'egg' => config('beacon.modpacks.nest.curseforge_egg'),
+            ],
             'nests' => $nests->map(function (Nest $item) {
                 return array_merge($item->toArray(), [
                     'eggs' => $item->eggs->keyBy('id')->toArray(),

@@ -1,61 +1,45 @@
-import React, { memo, useState } from 'react';
+﻿import React, { memo } from 'react';
 import { ServerEggVariable } from '@/api/server/types';
 import TitledGreyBox from '@/components/elements/TitledGreyBox';
-import { usePermissions } from '@/plugins/usePermissions';
-import InputSpinner from '@/components/elements/InputSpinner';
 import Input from '@/components/elements/Input';
 import Switch from '@/components/elements/Switch';
-import { debounce } from 'debounce';
-import updateStartupVariable from '@/api/server/updateStartupVariable';
-import useFlash from '@/plugins/useFlash';
 import FlashMessageRender from '@/components/FlashMessageRender';
-import getServerStartup from '@/api/swr/getServerStartup';
 import Select from '@/components/elements/Select';
 import isEqual from 'react-fast-compare';
 import { ServerContext } from '@/state/server';
+import ModpackLookupInput from '@/components/server/startup/ModpackLookupInput';
 
 interface Props {
     variable: ServerEggVariable;
+    value: string;
+    readOnly: boolean;
+    onChange: (variable: ServerEggVariable, value: string) => void;
+    modpackProjectLookup?: boolean;
+    modpackProjectId?: string;
+    saveControl?: React.ReactNode;
 }
 
-const VariableBox = ({ variable }: Props) => {
-    const FLASH_KEY = `server:startup:${variable.envVariable}`;
-
+const VariableBox = ({
+    variable,
+    value,
+    readOnly,
+    onChange,
+    modpackProjectLookup,
+    modpackProjectId,
+    saveControl,
+}: Props) => {
     const uuid = ServerContext.useStoreState((state) => state.server.data!.uuid);
-    const [loading, setLoading] = useState(false);
-    const [canEdit] = usePermissions(['startup.update']);
-    const { clearFlashes, clearAndAddHttpError } = useFlash();
-    const { mutate } = getServerStartup(uuid);
-
-    const setVariableValue = debounce((value: string) => {
-        setLoading(true);
-        clearFlashes(FLASH_KEY);
-
-        updateStartupVariable(uuid, variable.envVariable, value)
-            .then(([response, invocation]) =>
-                mutate(
-                    (data) => ({
-                        ...data,
-                        invocation,
-                        variables: (data.variables || []).map((v) =>
-                            v.envVariable === response.envVariable ? response : v
-                        ),
-                    }),
-                    false
-                )
-            )
-            .catch((error) => {
-                console.error(error);
-                clearAndAddHttpError({ error, key: FLASH_KEY });
-            })
-            .then(() => setLoading(false));
-    }, 500);
-
     const useSwitch = variable.rules.some(
         (v) => v === 'boolean' || v === 'in:0,1' || v === 'in:1,0' || v === 'in:true,false' || v === 'in:false,true'
     );
-    const isStringSwitch = variable.rules.some((v) => v === 'string');
-    const selectValues = variable.rules.find((v) => v.startsWith('in:'))?.split(',') || [];
+    const isStringSwitch =
+        variable.rules.some((v) => v === 'in:true,false' || v === 'in:false,true') ||
+        (variable.rules.includes('string') && !variable.rules.some((v) => v === 'in:0,1' || v === 'in:1,0'));
+    const selectValues =
+        variable.rules
+            .find((v) => v.startsWith('in:'))
+            ?.slice(3)
+            .split(',') || [];
 
     return (
         <TitledGreyBox
@@ -68,67 +52,53 @@ const VariableBox = ({ variable }: Props) => {
                 </p>
             }
         >
-            <FlashMessageRender byKey={FLASH_KEY} className='mb-2 md:mb-4' />
-            <InputSpinner visible={loading}>
-                {useSwitch ? (
-                    <>
-                        <Switch
-                            readOnly={!canEdit || !variable.isEditable}
-                            name={variable.envVariable}
-                            defaultChecked={
-                                isStringSwitch ? variable.serverValue === 'true' : variable.serverValue === '1'
-                            }
-                            onChange={() => {
-                                if (canEdit && variable.isEditable) {
-                                    if (isStringSwitch) {
-                                        setVariableValue(variable.serverValue === 'true' ? 'false' : 'true');
-                                    } else {
-                                        setVariableValue(variable.serverValue === '1' ? '0' : '1');
-                                    }
-                                }
-                            }}
-                        />
-                    </>
-                ) : (
-                    <>
-                        {selectValues.length > 0 ? (
-                            <>
-                                <Select
-                                    onChange={(e) => setVariableValue(e.target.value)}
-                                    name={variable.envVariable}
-                                    defaultValue={variable.serverValue ?? variable.defaultValue}
-                                    disabled={!canEdit || !variable.isEditable}
-                                >
-                                    {selectValues.map((selectValue) => (
-                                        <option
-                                            key={selectValue.replace('in:', '')}
-                                            value={selectValue.replace('in:', '')}
-                                        >
-                                            {selectValue.replace('in:', '')}
-                                        </option>
-                                    ))}
-                                </Select>
-                            </>
-                        ) : (
-                            <>
-                                <Input
-                                    onKeyUp={(e) => {
-                                        if (canEdit && variable.isEditable) {
-                                            setVariableValue(e.currentTarget.value);
-                                        }
-                                    }}
-                                    readOnly={!canEdit || !variable.isEditable}
-                                    name={variable.envVariable}
-                                    defaultValue={variable.serverValue ?? ''}
-                                    placeholder={variable.defaultValue}
-                                />
-                            </>
-                        )}
-                    </>
-                )}
-            </InputSpinner>
-
+            <FlashMessageRender byKey={`server:startup:${variable.envVariable}`} className='mb-2 md:mb-4' />
+            {modpackProjectLookup ? (
+                <ModpackLookupInput
+                    key={uuid}
+                    uuid={uuid}
+                    variable={variable}
+                    value={value}
+                    readOnly={readOnly}
+                    projectId={modpackProjectId}
+                    onChange={(value) => onChange(variable, value)}
+                />
+            ) : useSwitch ? (
+                <Switch
+                    readOnly={readOnly}
+                    name={variable.envVariable}
+                    checked={value === (isStringSwitch ? 'true' : '1')}
+                    onChange={(event) =>
+                        onChange(
+                            variable,
+                            isStringSwitch ? String(event.target.checked) : event.target.checked ? '1' : '0'
+                        )
+                    }
+                />
+            ) : selectValues.length > 0 ? (
+                <Select
+                    onChange={(event) => onChange(variable, event.target.value)}
+                    name={variable.envVariable}
+                    value={value}
+                    disabled={readOnly}
+                >
+                    {selectValues.map((selectValue) => (
+                        <option key={selectValue} value={selectValue}>
+                            {selectValue}
+                        </option>
+                    ))}
+                </Select>
+            ) : (
+                <Input
+                    onChange={(event) => onChange(variable, event.target.value)}
+                    readOnly={readOnly}
+                    name={variable.envVariable}
+                    value={value}
+                    placeholder={variable.defaultValue}
+                />
+            )}
             <p className='mt-1 text-xs text-neutral-300'>{variable.description}</p>
+            {saveControl && <div className={'mt-3'}>{saveControl}</div>}
         </TitledGreyBox>
     );
 };

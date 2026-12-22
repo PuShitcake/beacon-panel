@@ -4,6 +4,7 @@ namespace Pterodactyl\Http\Controllers\Api\Client\Servers;
 
 use Pterodactyl\Models\Server;
 use Pterodactyl\Facades\Activity;
+use Pterodactyl\Beacon\Modpacks\ModpackRuntimeService;
 use Pterodactyl\Services\Servers\StartupCommandService;
 use Pterodactyl\Repositories\Eloquent\ServerVariableRepository;
 use Pterodactyl\Transformers\Api\Client\EggVariableTransformer;
@@ -27,18 +28,18 @@ class StartupController extends ClientApiController
     /**
      * Returns the startup information for the server including all the variables.
      */
-    public function index(GetStartupRequest $request, Server $server): array
+    public function index(GetStartupRequest $request, Server $server, ModpackRuntimeService $modpacks): array
     {
         $startup = $this->startupCommandService->handle($server);
+        $variables = $server->variables()->where('user_viewable', true)->get();
 
-        return $this->fractal->collection(
-            $server->variables()->where('user_viewable', true)->get()
-        )
+        return $this->fractal->collection($variables)
             ->transformWith($this->getTransformer(EggVariableTransformer::class))
             ->addMeta([
                 'startup_command' => $startup,
                 'docker_images' => $server->egg->docker_images,
                 'raw_startup_command' => $server->startup,
+                'modpack_project_lookup' => $variables->contains('env_variable', 'PROJECT_ID') && $modpacks->isCurseForgeServer($server),
             ])
             ->toArray();
     }

@@ -78,7 +78,14 @@ $('#pNestId').on('change', function (event) {
     }).change();
 });
 
+let cancelModpackProjectLookup = null;
+
 $('#pEggId').on('change', function (event) {
+    if (cancelModpackProjectLookup) {
+        cancelModpackProjectLookup();
+        cancelModpackProjectLookup = null;
+    }
+
     let parentChain = _.get(Pterodactyl.nests, $('#pNestId').val(), null);
     let objectChain = _.get(parentChain, 'eggs.' + $(this).val(), null);
 
@@ -136,7 +143,103 @@ $('#pEggId').on('change', function (event) {
     // If you receive a warning on this line, it should be fine to ignore. this function is
     // defined in "resources/views/admin/servers/new.blade.php" near the bottom of the file.
     serviceVariablesUpdated($('#pEggId').val(), variableIds);
+
+    const lookup = Pterodactyl.modpackProjectLookup;
+    if (lookup && _.get(parentChain, 'name') === lookup.nest && _.get(objectChain, 'name') === lookup.egg && variableIds.PROJECT_ID) {
+        const projectInput = $('#' + variableIds.PROJECT_ID);
+        const cancelProject = bindModpackProjectLookup(projectInput, lookup.url);
+        const cancelFile = variableIds.VERSION
+            ? bindModpackProjectLookup($('#' + variableIds.VERSION), lookup.url, projectInput)
+            : null;
+
+        cancelModpackProjectLookup = function () {
+            cancelProject();
+            if (cancelFile) cancelFile();
+        };
+    }
 });
+
+function bindModpackProjectLookup(input, url, projectInput = null) {
+    const status = $('<div>', {
+        id: input.attr('id') + '_lookup',
+        class: 'text-muted small help-block',
+        role: 'status',
+    }).insertAfter(input);
+    input.attr('aria-describedby', status.attr('id'));
+    status.append($('<strong>').text(projectInput ? 'Version: ' : 'Modpack: '));
+    const value = $('<span>').appendTo(status);
+
+    let timer = null;
+    let request = null;
+
+    function cancel() {
+        clearTimeout(timer);
+        if (request) {
+            request.abort();
+            request = null;
+        }
+    }
+
+    function lookup() {
+        cancel();
+        const projectId = (projectInput || input).val().trim();
+        const fileId = projectInput ? input.val().trim() : null;
+        if (projectId === '') {
+            value.text(projectInput ? 'Please enter a Project ID first.' : 'Please enter a Project ID.');
+            return;
+        }
+        if (projectId === 'zip') {
+            value.text('Uploaded server.zip');
+            return;
+        }
+        if (!/^[1-9][0-9]{0,18}$/.test(projectId)) {
+            value.text('Enter a valid CurseForge Project ID.');
+            return;
+        }
+        if (projectInput && fileId === '') {
+            value.text('Please enter a File ID or latest.');
+            return;
+        }
+        if (projectInput && !/^(?:[1-9][0-9]{0,18}|latest)$/.test(fileId)) {
+            value.text('Enter a valid CurseForge File ID or latest.');
+            return;
+        }
+
+        const failed = projectInput
+            ? 'Could not look up this version. Check the Project ID and File ID or try again later.'
+            : 'Could not look up this modpack. Check the Project ID or try again later.';
+        value.text(projectInput ? 'Looking up version...' : 'Looking up modpack...');
+        timer = setTimeout(function () {
+            request = $.ajax({
+                url: url,
+                data: projectInput ? { project_id: projectId, file_id: fileId } : { project_id: projectId },
+                dataType: 'json',
+            }).done(function (data) {
+                value.text(data && typeof data.name === 'string' ? data.name : failed);
+            }).fail(function (xhr, textStatus) {
+                if (textStatus === 'abort') {
+                    return;
+                }
+                const messages = {
+                    404: projectInput ? 'No version was found for this Project ID and File ID.' : 'No Minecraft modpack was found for this Project ID.',
+                    429: 'Too many lookups. Try again shortly.',
+                    503: 'CurseForge is unavailable. Check its API configuration.',
+                };
+                value.text(messages[xhr.status] || failed);
+            });
+        }, 400);
+    }
+
+    input.on('input', lookup);
+    if (projectInput) projectInput.on('input', lookup);
+    lookup();
+
+    return function () {
+        cancel();
+        input.off('input', lookup);
+        if (projectInput) projectInput.off('input', lookup);
+    };
+}
 
 $('#pAllocation').on('change', function () {
     updateAdditionalAllocations();

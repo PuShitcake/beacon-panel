@@ -254,6 +254,8 @@ Route::group([
 
     Route::group(['prefix' => '/startup'], function () {
         Route::get('/', [Client\Servers\StartupController::class, 'index']);
+        Route::get('/modpack', [Pterodactyl\Http\Controllers\ModpackProjectLookupController::class, 'client'])
+            ->middleware('throttle:api.beacon.content');
         Route::put('/variable', [Client\Servers\StartupController::class, 'update']);
     });
 

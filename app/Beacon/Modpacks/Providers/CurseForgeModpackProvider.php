@@ -32,6 +32,45 @@ class CurseForgeModpackProvider extends AbstractModpackProvider
         ]);
     }
 
+    public function projectName(string $projectId): ?string
+    {
+        $project = $this->modpackProject($projectId);
+
+        return $project === null ? null : $this->requiredString($project, 'name');
+    }
+
+    public function fileVersionName(string $projectId, string $fileId): ?string
+    {
+        $project = $this->modpackProject($projectId);
+        if ($project === null) {
+            return null;
+        }
+
+        $resolvedId = $fileId === 'latest' ? $this->nullableString($project, 'mainFileId') : $fileId;
+        if ($resolvedId === null || !preg_match('/^[1-9][0-9]{0,18}$/D', $resolvedId)) {
+            return null;
+        }
+
+        $file = $this->file($projectId, $resolvedId);
+        if ($this->nullableString($file, 'id') !== $resolvedId || $this->nullableString($file, 'modId') !== $projectId) {
+            return null;
+        }
+
+        return $this->requiredString($file, 'displayName');
+    }
+
+    private function modpackProject(string $projectId): ?array
+    {
+        $project = $this->get('/mods/' . rawurlencode($projectId))['data'] ?? null;
+        if (!is_array($project) || $this->nullableString($project, 'id') !== $projectId
+            || ($project['gameId'] ?? null) !== self::MINECRAFT_GAME_ID
+            || ($project['classId'] ?? null) !== self::MODPACK_CLASS_ID) {
+            return null;
+        }
+
+        return $project;
+    }
+
     public function search(string $query, int $page, int $pageSize): array
     {
         $data = $this->get('/mods/search', [
