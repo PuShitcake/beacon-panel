@@ -4,6 +4,8 @@ import Can from '@/components/elements/Can';
 import { ServerContext } from '@/state/server';
 import { PowerAction } from '@/components/server/console/ServerConsoleContainer';
 import { Dialog } from '@/components/elements/dialog';
+import http from '@/api/http';
+import { useFlashKey } from '@/plugins/useFlash';
 
 interface PowerButtonProps {
     className?: string;
@@ -11,30 +13,45 @@ interface PowerButtonProps {
 
 export default ({ className }: PowerButtonProps) => {
     const [open, setOpen] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const uuid = ServerContext.useStoreState((state) => state.server.data!.uuid);
     const status = ServerContext.useStoreState((state) => state.status.value);
-    const instance = ServerContext.useStoreState((state) => state.socket.instance);
+    const connected = ServerContext.useStoreState((state) => state.socket.connected);
+    const inConflictState = ServerContext.useStoreState((state) => state.server.inConflictState);
+    const getServer = ServerContext.useStoreActions((actions) => actions.server.getServer);
+    const { clearFlashes, clearAndAddHttpError } = useFlashKey('console:power');
 
     const killable = status === 'stopping';
+    const disabled = inConflictState || !connected || !status || submitting;
     const onButtonClick = (
         action: PowerAction | 'kill-confirmed',
         e: React.MouseEvent<HTMLButtonElement, MouseEvent>
     ): void => {
         e.preventDefault();
+        if (disabled) return;
+
         if (action === 'kill') {
             return setOpen(true);
         }
 
-        if (instance) {
-            setOpen(false);
-            instance.send('set state', action === 'kill-confirmed' ? 'kill' : action);
-        }
+        setOpen(false);
+        setSubmitting(true);
+        clearFlashes();
+        http.post(`/api/client/servers/${uuid}/power`, { signal: action === 'kill-confirmed' ? 'kill' : action })
+            .catch((error) => {
+                clearAndAddHttpError(error);
+                if (error.response?.status === 409) {
+                    getServer(uuid).catch(() => undefined);
+                }
+            })
+            .finally(() => setSubmitting(false));
     };
 
     useEffect(() => {
-        if (status === 'offline') {
+        if (disabled || status === 'offline') {
             setOpen(false);
         }
-    }, [status]);
+    }, [disabled, status]);
 
     return (
         <div className={className}>
@@ -51,21 +68,21 @@ export default ({ className }: PowerButtonProps) => {
             <Can action={'control.start'}>
                 <Button
                     className={'flex-1'}
-                    disabled={status !== 'offline'}
+                    disabled={disabled || status !== 'offline'}
                     onClick={onButtonClick.bind(this, 'start')}
                 >
                     Start
                 </Button>
             </Can>
             <Can action={'control.restart'}>
-                <Button.Text className={'flex-1'} disabled={!status} onClick={onButtonClick.bind(this, 'restart')}>
+                <Button.Text className={'flex-1'} disabled={disabled} onClick={onButtonClick.bind(this, 'restart')}>
                     Restart
                 </Button.Text>
             </Can>
             <Can action={'control.stop'}>
                 <Button.Danger
                     className={'flex-1'}
-                    disabled={status === 'offline'}
+                    disabled={disabled || status === 'offline'}
                     onClick={onButtonClick.bind(this, killable ? 'kill' : 'stop')}
                 >
                     {killable ? 'Kill' : 'Stop'}

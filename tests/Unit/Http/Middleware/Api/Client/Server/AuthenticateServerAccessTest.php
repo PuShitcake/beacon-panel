@@ -40,6 +40,33 @@ class AuthenticateServerAccessTest extends TestCase
         (new AuthenticateServerAccess())->handle($request, fn (Request $request) => $request);
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('installingPowerRequests')]
+    public function testPowerRequestsRemainBlockedDuringInstallation(string $status, bool $rootAdmin): void
+    {
+        [$request] = $this->requestForServer($status, '', 'POST', $rootAdmin);
+
+        $this->expectException(ServerStateConflictException::class);
+
+        (new AuthenticateServerAccess())->handle($request, fn (Request $request) => $request);
+    }
+
+    public static function installingPowerRequests(): array
+    {
+        return [
+            [Server::STATUS_INSTALLING, false],
+            [Server::STATUS_INSTALLING, true],
+            [Server::STATUS_INSTALL_FAILED, false],
+            [Server::STATUS_INSTALL_FAILED, true],
+        ];
+    }
+
+    public function testPowerRequestsAreAllowedAfterInstallation(): void
+    {
+        [$request] = $this->requestForServer(null, '', 'POST', true);
+
+        $this->assertSame($request, (new AuthenticateServerAccess())->handle($request, fn (Request $request) => $request));
+    }
+
     public function testOperationPollingRemainsBlockedForSuspendedServer(): void
     {
         [$request] = $this->requestForServer(Server::STATUS_SUSPENDED, 'api:beacon.modpacks.operation');
@@ -50,9 +77,9 @@ class AuthenticateServerAccessTest extends TestCase
     }
 
     /** @return array{Request, Server} */
-    private function requestForServer(string $status, string $routeName): array
+    private function requestForServer(?string $status, string $routeName, string $method = 'GET', bool $rootAdmin = false): array
     {
-        $user = User::factory()->make(['id' => 10, 'root_admin' => false]);
+        $user = User::factory()->make(['id' => 10, 'root_admin' => $rootAdmin]);
         $server = Server::factory()->make([
             'id' => 20,
             'owner_id' => $user->id,
@@ -61,11 +88,14 @@ class AuthenticateServerAccessTest extends TestCase
         $server->setRelation('node', Node::factory()->make(['maintenance_mode' => false]));
         $server->setRelation('transfer', null);
 
-        $request = Request::create('/api/client/servers/test/beacon/modpacks/operations/test', 'GET');
+        $uri = $method === 'POST' ? '/api/client/servers/{server}/power' : '/api/client/servers/{server}/beacon/modpacks/operations/{operation}';
+        $request = Request::create(str_replace(['{server}', '{operation}'], 'test', $uri), $method);
         $request->setUserResolver(fn () => $user);
 
-        $route = (new Route(['GET'], '/api/client/servers/{server}/beacon/modpacks/operations/{operation}', fn () => null))
-            ->name($routeName);
+        $route = new Route([$method], $uri, fn () => null);
+        if ($routeName !== '') {
+            $route->name($routeName);
+        }
         $route->bind($request);
         $route->setParameter('server', $server);
         $request->setRouteResolver(fn () => $route);
